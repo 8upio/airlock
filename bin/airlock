@@ -14,7 +14,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.1.0
+AIRLOCK_VERSION=0.1.1
 
 # ---------- config ----------------------------------------------------------
 
@@ -182,10 +182,13 @@ gen_profile() {
   print -r -- ";; airlock $AIRLOCK_VERSION sandbox for client '$name'"
   print -r -- "(version 1)"
   print -r -- "(allow default)"
+  print -r -- ";; NOTE: Seatbelt lets a rule naming a specific operation win over a wildcard"
+  print -r -- ";; rule (file-read-data beats file-read*), regardless of order. deny and allow"
+  print -r -- ";; must therefore name the same operations."
   print -r -- ";; nothing under /Users or /Volumes is readable or writable ..."
   print -r -- "(deny file-read-data file-write* (subpath \"/Users\") (subpath \"/Volumes\"))"
   print -r -- ";; ... except these read-only toolchain and dotfile paths"
-  print -r -- "(allow file-read*"
+  print -r -- "(allow file-read-data"
   print -r -- "  (literal $(sb_quote $HOME))"
   for p in $reads; do
     [[ $p == /* ]] || p=$HOME/$p
@@ -195,7 +198,7 @@ gen_profile() {
   done
   print -r -- ")"
   print -r -- ";; ... and the client volume, read-write"
-  print -r -- "(allow file-read* file-write* (subpath $(sb_quote ${root:A})))"
+  print -r -- "(allow file-read-data file-write* (subpath $(sb_quote ${root:A})))"
 }
 
 sandbox_exec() {   # name cmd...
