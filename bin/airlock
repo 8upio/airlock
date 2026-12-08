@@ -15,7 +15,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.2.0
+AIRLOCK_VERSION=0.3.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -38,7 +38,7 @@ typeset -a AIRLOCK_DEFAULT_READ=(
   .config/direnv .config/mise .config/starship.toml .config/ghostty .terminfo
   .local/bin .local/share/claude .local/share/mise .local/state/mise
   .nvm .volta .bun .deno .cargo .rustup .pyenv .rbenv go/bin .orbstack/bin
-  .npmrc .fnm
+  .fnm
   'Library/Application Support/fnm'
   'Library/Application Support/Herd/config/nvm'
   'Library/Application Support/Herd/bin'
@@ -55,6 +55,12 @@ typeset -a AIRLOCK_DEFAULT_RW=(
 typeset -a AIRLOCK_DEFAULT_READ_LIB=(
   Library/Preferences/com.apple.security.plist
 )
+
+# Each client gets its own $HOME (<client>/.airlock/home). Everything a tool
+# writes to ~ (gh, aws, ngrok, docker, kube, npm, ...) lands in the client volume.
+# The read-only paths above are mirrored into it as symlinks so rc files and
+# toolchains keep working. These are NOT mirrored because tools write into them:
+typeset -a AIRLOCK_NO_LINK=(.cargo go/bin)
 
 # ---------- helpers ---------------------------------------------------------
 
@@ -120,7 +126,7 @@ do_unmount() {
 scaffold() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock
-  mkdir -p "$a"/{claude,zsh,cache,state,data} "$root/repos"
+  mkdir -p "$a/claude" "$root/repos"
 
   cat >"$a/gitconfig" <<EOF
 # Global git config for client '$name' (GIT_CONFIG_GLOBAL points here).
@@ -172,15 +178,26 @@ EOF
 ensure_layout() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock f t
-  mkdir -p "$a"/{zsh,bin,ssh,cache,state,data}
-  chmod 700 "$a/ssh"
+  mkdir -p "$a"/{zsh,bin,ssh,home}
+  chmod 700 "$a/ssh" "$a/home"
+
+  # client $HOME: mirror read-only toolchains and dotfiles as symlinks
+  local rel src dst
+  for rel in $AIRLOCK_DEFAULT_READ $AIRLOCK_DEFAULT_READ_LIB $AIRLOCK_DEFAULT_RW $AIRLOCK_ALLOW_READ; do
+    [[ $rel == /* ]] && continue
+    (( ${AIRLOCK_NO_LINK[(Ie)$rel]} )) && continue
+    src=$HOME/$rel dst=$a/home/$rel
+    [[ -e $src && ! -e $dst && ! -L $dst ]] || continue
+    mkdir -p "${dst:h}"
+    ln -s "$src" "$dst"
+  done
 
   # zsh: load the user's normal rc files, then pin history, PATH and prompt to the client
   for f in .zshenv .zprofile .zlogin; do
-    print -r -- "[[ -r \$HOME/$f ]] && source \$HOME/$f" >"$a/zsh/$f"
+    print -r -- "[[ -r \$AIRLOCK_REAL_HOME/$f ]] && source \$AIRLOCK_REAL_HOME/$f" >"$a/zsh/$f"
   done
   cat >"$a/zsh/.zshrc" <<'ZSHRC'
-[[ -r $HOME/.zshrc ]] && source $HOME/.zshrc
+[[ -r $AIRLOCK_REAL_HOME/.zshrc ]] && source $AIRLOCK_REAL_HOME/.zshrc
 HISTFILE=$AIRLOCK_ROOT/.airlock/zsh_history
 SAVEHIST=${SAVEHIST:-50000}; HISTSIZE=${HISTSIZE:-50000}
 path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
@@ -272,26 +289,19 @@ sandbox_exec() {   # name cmd...
   local -a env=(
     AIRLOCK=$name
     AIRLOCK_ROOT=$root
+    HOME=$a/home
+    AIRLOCK_REAL_HOME=$HOME
     CLAUDE_CONFIG_DIR=$a/claude
     GIT_CONFIG_GLOBAL=$a/gitconfig
     ZDOTDIR=$a/zsh
     HISTFILE=$a/zsh_history
-    XDG_CACHE_HOME=$a/cache
-    XDG_STATE_HOME=$a/state
-    XDG_DATA_HOME=$a/data
-    npm_config_cache=$a/cache/npm
-    PIP_CACHE_DIR=$a/cache/pip
-    GOCACHE=$a/cache/go
-    GOMODCACHE=$a/cache/gomod
-    LESSHISTFILE=-
-    NODE_REPL_HISTORY=
-    PYTHON_HISTORY=$a/state/python_history
     PATH=$a/bin:$PATH
     GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'"
     SSH_AUTH_SOCK=
   )
 
-  # Toolchains that derive their install dir from XDG_DATA_HOME must keep the real one.
+  # Toolchains installed in the real home keep pointing there (read-only).
+  [[ -d $HOME/.rustup ]] && env+=(RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup})
   local fnm_dir=${FNM_DIR:-}
   [[ -z $fnm_dir && -d "$HOME/Library/Application Support/fnm" ]] && fnm_dir="$HOME/Library/Application Support/fnm"
   [[ -z $fnm_dir && -d $HOME/.local/share/fnm ]] && fnm_dir=$HOME/.local/share/fnm
