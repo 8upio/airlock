@@ -1,0 +1,91 @@
+#compdef airlock
+# zsh completion for airlock
+
+_airlock_clients() {
+  local vaults=${AIRLOCK_VAULTS:-$HOME/Airlock}
+  local -a c=(${~vaults}/*.sparsebundle(N:t:r))
+  _describe -t clients 'client' c
+}
+
+_airlock_tools() {
+  local root=${commands[airlock]:A:h:h} f line
+  local -a t
+  for f in $root/share/tools.conf $HOME/.config/airlock/tools.conf; do
+    [[ -r $f ]] || continue
+    while read -r line; do
+      [[ -z $line || $line == \#* ]] && continue
+      local -a w=(${=line})
+      t+=("${w[1]}:${w[2]}, ${w[3]}")
+    done <$f
+  done
+  _describe -t tools 'tool' t
+}
+
+_airlock() {
+  local -a cmds=(
+    'new:create an encrypted workspace for a client'
+    'open:mount and open a sandboxed terminal window'
+    'shell:mount and enter the sandboxed shell here'
+    'run:run one command inside the client sandbox'
+    'close:unmount a client (-a: all)'
+    'list:list clients and mount state'
+    'tools:show or set isolated/shared tools'
+    'isolate:keep tools inside the workspace'
+    'share:pass tools through from your real home'
+    'key:create/show the client SSH key'
+    'time:worked hours per day'
+    'autolock:lock workspaces on screen lock (on|off|status)'
+    'update:update airlock'
+    'profile:print the Seatbelt profile'
+    'doctor:check dependencies and config'
+    'version:print the version'
+    'help:show help'
+  )
+  if (( CURRENT == 2 )); then
+    _describe -t commands 'airlock command' cmds
+    return
+  fi
+  local sub=${words[2]}
+  case $sub in
+    open|o|shell|sh|key|profile)
+      (( CURRENT == 3 )) && _airlock_clients ;;
+    run)
+      if (( CURRENT == 3 )); then _airlock_clients
+      elif (( CURRENT == 4 )); then compadd -- --
+      else _normal; fi ;;
+    close|c)
+      if [[ ${words[CURRENT]} == -* ]]; then
+        compadd -- -a --all -f
+      else
+        _airlock_clients; compadd -- -a --all -f
+      fi ;;
+    tools|t)
+      case $CURRENT in
+        3) _airlock_clients ;;
+        4) _airlock_tools ;;
+        5) compadd isolated shared shared-ro default ;;
+      esac ;;
+    isolate)
+      if (( CURRENT == 3 )); then _airlock_clients; else _airlock_tools; fi ;;
+    share)
+      if (( CURRENT == 3 )); then _airlock_clients
+      else compadd -- --ro; _airlock_tools; fi ;;
+    time)
+      if (( CURRENT == 3 )); then _airlock_clients
+      else
+        case ${words[CURRENT-1]} in
+          --round) compadd 6 10 15 30 ;;
+          --from|--to) _message 'date YYYY-MM-DD' ;;
+          *) compadd -- today $(date +%Y-%m) --csv --round --from --to ;;
+        esac
+      fi ;;
+    autolock)
+      (( CURRENT == 3 )) && compadd on off status ;;
+    update)
+      (( CURRENT == 3 )) && _message 'version tag, e.g. v0.6.0 (default: latest)' ;;
+    new)
+      (( CURRENT == 3 )) && _message 'new client name (a-z, 0-9, -)' ;;
+  esac
+}
+
+_airlock "$@"

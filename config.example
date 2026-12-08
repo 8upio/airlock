@@ -8,6 +8,17 @@
 # AIRLOCK_TERMINAL=terminal           # terminal | iterm | ghostty
 # AIRLOCK_SHELL=/bin/zsh
 # AIRLOCK_BANNER=0                    # no logo/status when the shell starts
+# AIRLOCK_UPDATE_CHECK=0              # no daily check for new releases
+
+# Time tracking (airlock time <client>)
+# AIRLOCK_TIME=0                      # off
+# AIRLOCK_IDLE_MIN=5                  # minutes without keyboard/mouse input count as a break
+# AIRLOCK_TIME_ROUND=15               # round each day up to N minutes in reports
+
+# Auto-lock (airlock autolock on)
+# AIRLOCK_LOCK_ON_SCREENLOCK=1        # unmount all workspaces when the screen locks
+# AIRLOCK_LOCK_IDLE_MIN=0             # also after N idle minutes (0 = off)
+# AIRLOCK_LOCK_FORCE=1                # unmount even with open shells (they lose their cwd)
 
 # Extra read-only paths (relative to $HOME) for every client
 # AIRLOCK_ALLOW_READ+=(.config/nvim .vimrc)

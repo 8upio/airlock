@@ -86,6 +86,43 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 - fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
 - Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
 
+## Update
+
+`airlock update` installs the latest release (or `airlock update v0.6.0` a specific one); in a git checkout it runs `git pull`. Once a day airlock checks in the background whether a newer release exists and the start banner says so. `AIRLOCK_UPDATE_CHECK=0` turns the check off.
+
+## Auto-lock
+
+```
+airlock autolock on        # LaunchAgent, checks every 20 s
+airlock autolock status    # settings + last events
+airlock autolock off
+```
+
+When the screen locks, every mounted workspace is unmounted, so a Mac left open in a co-working space shows nothing of any client. Optionally also after N minutes without input (`AIRLOCK_LOCK_IDLE_MIN`). Unmounting is forced by default, which leaves open airlock shells without their folder; set `AIRLOCK_LOCK_FORCE=0` to only unmount idle volumes. Events go to `~/Library/Logs/airlock.log` and a macOS notification.
+
+## Time tracking
+
+Every airlock shell writes a heartbeat once a minute while you are at the keyboard (no input for `AIRLOCK_IDLE_MIN`, default 5, counts as a break). A minute counts once, however many shells you have open for that client. The data stays in the client volume (`.airlock/time/`).
+
+```
+airlock time fasttrack                 # this month, hours per day
+airlock time fasttrack today
+airlock time fasttrack 2026-11 --round 15 --csv > fasttrack-2026-11.csv
+airlock time fasttrack --from 2026-12-01 --to 2026-12-15
+```
+
+It measures your active time in airlock shells: work in other apps (browser, calls) or long unattended Claude runs while you are away are not counted. The start banner shows today's hours.
+
+## Tab completion
+
+`get.sh` and `install.sh` link `_airlock` to `~/.local/share/zsh/site-functions`. Add once to `~/.zshrc`, before `compinit` (oh-my-zsh: before `source $ZSH/oh-my-zsh.sh`):
+
+```
+fpath=(~/.local/share/zsh/site-functions $fpath)
+```
+
+Completes subcommands, client names, tool names and modes.
+
 ## Start banner
 
 Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.

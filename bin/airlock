@@ -12,6 +12,9 @@
 #   airlock share <client> [--ro] <tool...>  pass a tool through from your real home
 #   airlock tools <client> <tool> default    back to the default mode
 #   airlock key <client>                 create/show the client's SSH key (copies .pub)
+#   airlock time <client> [today|YYYY-MM] [--csv] [--round 15]   worked hours per day
+#   airlock autolock on|off|status       lock all workspaces when the screen locks
+#   airlock update [vX.Y.Z]              update airlock
 #   airlock profile <client>             print the generated Seatbelt profile
 #   airlock doctor                       check dependencies and config
 
@@ -19,7 +22,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.5.0
+AIRLOCK_VERSION=0.6.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -37,6 +40,8 @@ AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 : ${AIRLOCK_TERMINAL:=terminal}             # terminal | iterm | ghostty
 : ${AIRLOCK_SHELL:=/bin/zsh}
 : ${AIRLOCK_BANNER:=1}                      # 0 = no banner when the shell starts
+: ${AIRLOCK_TIME:=1}                        # 0 = no time tracking
+: ${AIRLOCK_IDLE_MIN:=5}                    # time tracking: idle after N minutes without input
 
 # ---------- helpers ---------------------------------------------------------
 
@@ -278,6 +283,21 @@ path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
 [[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
 PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
 cd -q $AIRLOCK_ROOT 2>/dev/null
+if [[ $AIRLOCK_TIME != 0 ]]; then
+  zmodload zsh/datetime
+  _airlock_heartbeat() {
+    local d=$AIRLOCK_ROOT/.airlock/time ns
+    mkdir -p $d 2>/dev/null
+    while kill -0 $1 2>/dev/null; do
+      ns=$(ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/HIDIdleTime/ {print $NF; exit}')
+      if (( ${ns:-0} / 1000000000 < ${AIRLOCK_IDLE_MIN:-5} * 60 )); then
+        print -r -- $EPOCHSECONDS >>$d/heartbeats-${(%):-%D{%Y-%m}}.log 2>/dev/null || break
+      fi
+      sleep 60
+    done
+  }
+  _airlock_heartbeat $$ &>/dev/null &!
+fi
 [[ $AIRLOCK_BANNER != 0 && -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh
 ZSHRC
   } >"$a/zsh/.zshrc"
@@ -291,7 +311,7 @@ ZSHRC
       token:*|*:shared) shr+=($t) ;;
     esac
   done
-  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" >"$a/zsh/status"
+  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" "update=$(cached_update)" "version=$AIRLOCK_VERSION" >"$a/zsh/status"
 
   # SSH isolated: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
   if [[ $(tool_mode ssh) == isolated ]]; then
@@ -380,6 +400,7 @@ sandbox_exec() {   # name cmd...
   local name=$1; shift
   local root=$(mount_of $name)
   local a=$root/.airlock
+  update_check_bg
   ensure_layout $name
   local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
   gen_profile $name >"$profile"
@@ -395,6 +416,8 @@ sandbox_exec() {   # name cmd...
     PATH=$a/bin:$PATH
     AIRLOCK_SSH=$(tool_mode ssh)
     AIRLOCK_BANNER=$AIRLOCK_BANNER
+    AIRLOCK_TIME=$AIRLOCK_TIME
+    AIRLOCK_IDLE_MIN=$AIRLOCK_IDLE_MIN
   )
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
@@ -569,7 +592,222 @@ cmd_doctor() {
   (( ok ))
 }
 
-usage() { sed -n '2,17p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+# ---------- update ----------------------------------------------------------
+
+AIRLOCK_REPO=${AIRLOCK_REPO:-8upio/airlock}
+AIRLOCK_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/airlock
+
+is_checkout() { [[ -d ${AIRLOCK_SELF:h:h}/.git ]] }
+
+latest_version() {   # -> tag of the latest release, e.g. v0.6.0 (empty on failure)
+  local url
+  url=$(curl -fsSIL -m 5 -o /dev/null -w '%{url_effective}' \
+        "https://github.com/$AIRLOCK_REPO/releases/latest" 2>/dev/null) || return 0
+  [[ $url == */tag/v* ]] && print -r -- ${url##*/}
+}
+
+newer_than_me() {   # tag -> true if it is newer than this version
+  autoload -Uz is-at-least
+  [[ -n ${1:-} ]] && ! is-at-least ${1#v} $AIRLOCK_VERSION
+}
+
+# Once a day, in the background, outside the sandbox: remember the latest release.
+update_check_bg() {
+  [[ ${AIRLOCK_UPDATE_CHECK:-1} == 0 ]] && return 0
+  local f=$AIRLOCK_CACHE/latest
+  local -a fresh=(${~f}(Nmh-24))
+  (( ${#fresh} )) && return 0
+  mkdir -p "$AIRLOCK_CACHE"
+  ( v=$(latest_version); [[ -n $v ]] && print -r -- $v >"$f" ) &>/dev/null &!
+}
+
+cached_update() {   # -> newer tag from the cache, or nothing
+  local f=$AIRLOCK_CACHE/latest v
+  [[ -r $f ]] || return 0
+  v=$(<"$f")
+  newer_than_me $v && print -r -- $v
+  return 0
+}
+
+cmd_update() {
+  local want=${1:-latest}
+  if is_checkout; then
+    info "git checkout at ${AIRLOCK_SELF:h:h}: pulling"
+    git -C "${AIRLOCK_SELF:h:h}" pull --ff-only
+    print -r -- "now: $(zsh "$AIRLOCK_SELF" version)"
+    return
+  fi
+  if [[ $want == latest ]]; then
+    local v=$(latest_version)
+    [[ -n $v ]] || die "could not reach github.com/$AIRLOCK_REPO"
+    newer_than_me $v || { info "already on the latest version ($AIRLOCK_VERSION)"; return 0 }
+    info "updating $AIRLOCK_VERSION -> ${v#v}"
+    want=$v
+  fi
+  curl -fsSL "https://github.com/$AIRLOCK_REPO/releases/download/$want/get.sh" \
+    | AIRLOCK_VERSION=$want AIRLOCK_REPO=$AIRLOCK_REPO zsh
+  print -r -- "$want" >"$AIRLOCK_CACHE/latest" 2>/dev/null || true
+  info "open shells keep the old version until you reopen them"
+}
+
+# ---------- auto-lock -------------------------------------------------------
+
+AUTOLOCK_LABEL=io.8up.airlock.autolock
+AUTOLOCK_PLIST=$HOME/Library/LaunchAgents/$AUTOLOCK_LABEL.plist
+AIRLOCK_LOG=$HOME/Library/Logs/airlock.log
+
+log_event() { print -r -- "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$AIRLOCK_LOG" 2>/dev/null || true }
+
+screen_locked() {
+  ioreg -n Root -d1 2>/dev/null | grep -q '"CGSSessionScreenIsLocked"=Yes'
+}
+
+idle_seconds() {   # seconds since the last keyboard/mouse input (0 if unknown)
+  local ns
+  ns=$(ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/HIDIdleTime/ {print $NF; exit}')
+  print -r -- $(( ${ns:-0} / 1000000000 ))
+}
+
+mounted_clients() {
+  local b n
+  for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
+    n=${${b:t}%.sparsebundle}
+    is_mounted $n && print -r -- $n
+  done
+  return 0
+}
+
+notify() {
+  osascript -e "display notification \"$1\" with title \"airlock\"" &>/dev/null || true
+}
+
+# Called by launchd every 20 s: lock everything when the screen is locked or the
+# Mac has been idle too long.
+cmd_autolock_tick() {
+  local -a open=(${(f)"$(mounted_clients)"})
+  (( ${#open} )) || return 0
+  local why=
+  if [[ ${AIRLOCK_LOCK_ON_SCREENLOCK:-1} != 0 ]] && screen_locked; then
+    why="screen locked"
+  elif (( ${AIRLOCK_LOCK_IDLE_MIN:-0} > 0 )) && (( $(idle_seconds) >= AIRLOCK_LOCK_IDLE_MIN * 60 )); then
+    why="idle ${AIRLOCK_LOCK_IDLE_MIN} min"
+  fi
+  [[ -n $why ]] || return 0
+  local n force=
+  [[ ${AIRLOCK_LOCK_FORCE:-1} != 0 ]] && force=1
+  for n in $open; do
+    if ( do_unmount $n $force ) &>/dev/null; then
+      log_event "autolock: closed $n ($why)"
+    else
+      log_event "autolock: could not close $n ($why), retrying"
+    fi
+  done
+  notify "Workspaces locked: ${(j:, :)open} ($why)"
+}
+
+cmd_autolock() {
+  local bin=$HOME/.local/bin/airlock
+  [[ -x $bin ]] || bin=$AIRLOCK_SELF
+  case ${1:-status} in
+    install|on)
+      mkdir -p "${AUTOLOCK_PLIST:h}" "${AIRLOCK_LOG:h}"
+      cat >"$AUTOLOCK_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AUTOLOCK_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/zsh</string><string>$bin</string><string>autolock</string><string>tick</string></array>
+  <key>StartInterval</key><integer>20</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>$AIRLOCK_LOG</string>
+</dict>
+</plist>
+PLIST
+      launchctl bootout gui/$UID "$AUTOLOCK_PLIST" &>/dev/null || true
+      launchctl bootstrap gui/$UID "$AUTOLOCK_PLIST" || die "launchctl bootstrap failed"
+      info "auto-lock on: unmounts all workspaces when the screen locks${AIRLOCK_LOCK_IDLE_MIN:+ or after ${AIRLOCK_LOCK_IDLE_MIN} idle minutes}"
+      info "log: $AIRLOCK_LOG" ;;
+    uninstall|off)
+      launchctl bootout gui/$UID "$AUTOLOCK_PLIST" &>/dev/null || true
+      rm -f "$AUTOLOCK_PLIST"
+      info "auto-lock off" ;;
+    status)
+      if launchctl print gui/$UID/$AUTOLOCK_LABEL &>/dev/null; then
+        info "auto-lock is on (screen lock: ${AIRLOCK_LOCK_ON_SCREENLOCK:-1}, idle minutes: ${AIRLOCK_LOCK_IDLE_MIN:-0}, force: ${AIRLOCK_LOCK_FORCE:-1})"
+        [[ -r $AIRLOCK_LOG ]] && grep autolock "$AIRLOCK_LOG" | tail -5
+      else
+        info "auto-lock is off (turn on: airlock autolock on)"
+      fi ;;
+    tick) cmd_autolock_tick ;;
+    *) die "usage: airlock autolock on|off|status" ;;
+  esac
+}
+
+# ---------- time tracking ---------------------------------------------------
+#
+# Every workspace shell writes a heartbeat (epoch seconds) once a minute while
+# you are not idle. A minute with at least one heartbeat counts as worked;
+# parallel shells for the same client do not count twice.
+
+cmd_time() {
+  local n=${1:-}; valid_name $n; shift
+  local month= from= to= csv= round=${AIRLOCK_TIME_ROUND:-0}
+  while (( $# )); do
+    case $1 in
+      today)      from=$(date +%F) to=$from ;;
+      month|--month) month=${2:-$(date +%Y-%m)}; [[ ${2:-} == [0-9]* ]] && shift ;;
+      --from)     from=$2; shift ;;
+      --to)       to=$2; shift ;;
+      --csv)      csv=1 ;;
+      --round)    round=$2; shift ;;
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]) month=$1 ;;
+      *) die "usage: airlock time <client> [today | YYYY-MM | --from YYYY-MM-DD --to YYYY-MM-DD] [--csv] [--round 15]" ;;
+    esac
+    shift
+  done
+  [[ -z $month && -z $from ]] && month=$(date +%Y-%m)
+  do_mount $n
+  local dir=$(mount_of $n)/.airlock/time
+  [[ -d $dir ]] || { info "no time recorded for $n yet"; return 0 }
+
+  zmodload zsh/datetime
+  local -A seen perday
+  local f e m day
+  for f in "$dir"/heartbeats-*.log(N); do
+    [[ -n $month && ${f:t} != heartbeats-$month.log ]] && continue
+    while read -r e; do
+      [[ $e == <-> ]] || continue
+      m=$(( e / 60 ))
+      (( ${+seen[$m]} )) && continue
+      seen[$m]=1
+      strftime -s day '%Y-%m-%d' $e
+      [[ -n $from && $day < $from ]] && continue
+      [[ -n $to && $day > $to ]] && continue
+      perday[$day]=$(( ${perday[$day]:-0} + 1 ))
+    done <"$f"
+  done
+
+  local total=0 mins shown
+  [[ -n $csv ]] && print -r -- "date,client,minutes,hours"
+  for day in ${(ko)perday}; do
+    mins=${perday[$day]}
+    if (( round > 0 )); then mins=$(( (mins + round - 1) / round * round )); fi
+    total=$(( total + mins ))
+    shown=$(printf '%.2f' $(( mins / 60.0 )))
+    if [[ -n $csv ]]; then print -r -- "$day,$n,$mins,$shown"
+    else printf '%s  %6s h\n' $day $shown; fi
+  done
+  if [[ -z $csv ]]; then
+    (( ${#perday} )) || { info "no time recorded for $n in this period"; return 0 }
+    printf '%s\n%-10s  %6s h\n' '--------------------' total "$(printf '%.2f' $(( total / 60.0 )))"
+    (( round > 0 )) && print -r -- "(each day rounded up to $round min)"
+  fi
+  return 0
+}
+
+usage() { sed -n '2,20p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -589,6 +827,9 @@ main() {
     isolate)      cmd_isolate "$@" ;;
     share)        cmd_share "$@" ;;
     key)          cmd_key "$@" ;;
+    time)         cmd_time "$@" ;;
+    autolock)     cmd_autolock "$@" ;;
+    update)       cmd_update "$@" ;;
     profile)      cmd_profile "$@" ;;
     doctor)       cmd_doctor ;;
     version|--version) print airlock $AIRLOCK_VERSION ;;
