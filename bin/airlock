@@ -14,7 +14,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.1.1
+AIRLOCK_VERSION=0.1.2
 
 # ---------- config ----------------------------------------------------------
 
@@ -40,6 +40,17 @@ typeset -a AIRLOCK_DEFAULT_READ=(
   .npmrc
 )
 (( ${+AIRLOCK_ALLOW_READ} )) || typeset -a AIRLOCK_ALLOW_READ=()
+
+# Read-write paths under $HOME. The login keychain is opened by the Security
+# framework inside the calling process (Claude Code stores its login there), so
+# it must be reachable. The file is encrypted; item access still goes through
+# securityd ACLs and prompts.
+typeset -a AIRLOCK_DEFAULT_RW=(
+  Library/Keychains
+)
+typeset -a AIRLOCK_DEFAULT_READ_LIB=(
+  Library/Preferences/com.apple.security.plist
+)
 
 # ---------- helpers ---------------------------------------------------------
 
@@ -170,7 +181,7 @@ sb_quote() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; print -r -- "\"$s\"" }
 
 gen_profile() {
   local name=$1 root=$(mount_of $1)
-  local -a reads=($AIRLOCK_DEFAULT_READ $AIRLOCK_ALLOW_READ)
+  local -a reads=($AIRLOCK_DEFAULT_READ $AIRLOCK_DEFAULT_READ_LIB $AIRLOCK_ALLOW_READ)
   local f=$root/.airlock/allow-read line p
   if [[ -r $f ]]; then
     while read -r line || [[ -n $line ]]; do
@@ -195,6 +206,14 @@ gen_profile() {
     [[ -e $p ]] || continue
     print -r -- "  (subpath $(sb_quote $p))"
     [[ ${p:A} != $p ]] && print -r -- "  (subpath $(sb_quote ${p:A}))"
+  done
+  print -r -- ")"
+  print -r -- ";; ... read-write system bits (login keychain)"
+  print -r -- "(allow file-read-data file-write*"
+  for p in $AIRLOCK_DEFAULT_RW; do
+    p=$HOME/$p
+    [[ -e $p ]] || continue
+    print -r -- "  (subpath $(sb_quote $p))"
   done
   print -r -- ")"
   print -r -- ";; ... and the client volume, read-write"
