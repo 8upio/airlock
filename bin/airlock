@@ -7,6 +7,7 @@
 #   airlock run <client> -- cmd run one command inside the client sandbox
 #   airlock close <client>|-a   unmount one client or all
 #   airlock list                list clients and mount state
+#   airlock key <client>        create/show the client's SSH key (copies .pub)
 #   airlock profile <client>    print the generated Seatbelt profile
 #   airlock doctor              check dependencies and config
 
@@ -14,7 +15,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.1.3
+AIRLOCK_VERSION=0.2.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -128,8 +129,7 @@ scaffold() {
 #[user]
 #	name = Your Name
 #	email = you@$name.example
-#[core]
-#	sshCommand = ssh -i ~/.ssh/$name -o IdentitiesOnly=yes
+# SSH: git uses this client's key from .airlock/ssh/ automatically.
 EOF
 
   cat >"$a/secrets.env" <<'EOF'
@@ -143,22 +143,10 @@ EOF
   cat >"$a/allow-read" <<'EOF'
 # Extra read-only paths for this client, one per line. Relative paths are
 # relative to $HOME. Example:
-# .ssh/client_ed25519
+# .config/nvim
 EOF
 
-  # zsh: load the user's normal rc files, then pin history and prompt to the client
-  local f
-  for f in .zshenv .zprofile .zlogin; do
-    print -r -- "[[ -r \$HOME/$f ]] && source \$HOME/$f" >"$a/zsh/$f"
-  done
-  cat >"$a/zsh/.zshrc" <<'EOF'
-[[ -r $HOME/.zshrc ]] && source $HOME/.zshrc
-HISTFILE=$AIRLOCK_ROOT/.airlock/zsh_history
-SAVEHIST=${SAVEHIST:-50000}; HISTSIZE=${HISTSIZE:-50000}
-[[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
-PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
-cd -q $AIRLOCK_ROOT 2>/dev/null
-EOF
+  ensure_layout $name
 
   cat >"$a/claude/settings.json" <<'EOF'
 {
@@ -172,10 +160,60 @@ EOF
 Airlock workspace. Repos go into \`repos/\`. Client-specific settings live in \`.airlock/\`:
 
 - \`secrets.env\`  environment, 1Password references allowed
-- \`gitconfig\`    git identity / SSH key for this client
+- \`gitconfig\`    git identity for this client
+- \`ssh/\`         this client's SSH key, config and known_hosts (\`airlock key $name\`)
 - \`allow-read\`   extra read-only paths outside this volume
 - \`claude/\`      Claude Code config and login (CLAUDE_CONFIG_DIR)
 EOF
+}
+
+# Generated files that are rewritten on every start (customize via
+# .airlock/zshrc.local and .airlock/ssh/config, which are only created once).
+ensure_layout() {
+  local name=$1 root=$(mount_of $1)
+  local a=$root/.airlock f t
+  mkdir -p "$a"/{zsh,bin,ssh,cache,state,data}
+  chmod 700 "$a/ssh"
+
+  # zsh: load the user's normal rc files, then pin history, PATH and prompt to the client
+  for f in .zshenv .zprofile .zlogin; do
+    print -r -- "[[ -r \$HOME/$f ]] && source \$HOME/$f" >"$a/zsh/$f"
+  done
+  cat >"$a/zsh/.zshrc" <<'ZSHRC'
+[[ -r $HOME/.zshrc ]] && source $HOME/.zshrc
+HISTFILE=$AIRLOCK_ROOT/.airlock/zsh_history
+SAVEHIST=${SAVEHIST:-50000}; HISTSIZE=${HISTSIZE:-50000}
+path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
+unset SSH_AUTH_SOCK
+[[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
+PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
+cd -q $AIRLOCK_ROOT 2>/dev/null
+ZSHRC
+
+  # SSH: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
+  [[ -e $a/ssh/config ]] || cat >"$a/ssh/config" <<SSHCONF
+# SSH config for client '$name'. Used via ssh -F; ~/.ssh is not visible here.
+# Add per-host blocks above the Host * block.
+
+Host *
+  IdentityFile "$a/ssh/id_ed25519"
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile "$a/ssh/known_hosts"
+  StrictHostKeyChecking accept-new
+SSHCONF
+  for t in ssh scp sftp; do
+    print -r -- "#!/bin/sh
+exec /usr/bin/$t -F \"\$AIRLOCK_ROOT/.airlock/ssh/config\" \"\$@\"" >"$a/bin/$t"
+    chmod +x "$a/bin/$t"
+  done
+}
+
+ensure_key() {
+  local name=$1 k=$(mount_of $1)/.airlock/ssh/id_ed25519
+  [[ -e $k ]] && return 0
+  ssh-keygen -q -t ed25519 -N '' -C "airlock-$name" -f "$k"
+  info "created SSH key for $name"
 }
 
 # ---------- sandbox ---------------------------------------------------------
@@ -227,6 +265,7 @@ sandbox_exec() {   # name cmd...
   local name=$1; shift
   local root=$(mount_of $name)
   local a=$root/.airlock
+  ensure_layout $name
   local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
   gen_profile $name >"$profile"
 
@@ -247,6 +286,9 @@ sandbox_exec() {   # name cmd...
     LESSHISTFILE=-
     NODE_REPL_HISTORY=
     PYTHON_HISTORY=$a/state/python_history
+    PATH=$a/bin:$PATH
+    GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'"
+    SSH_AUTH_SOCK=
   )
 
   # Toolchains that derive their install dir from XDG_DATA_HOME must keep the real one.
@@ -304,6 +346,7 @@ cmd_new() {
   unset pw
   do_mount $name
   scaffold $name
+  ensure_key $name
   info "created $name -> $(mount_of $name) (volume password stored in $AIRLOCK_SECRETS)"
 }
 
@@ -337,6 +380,14 @@ cmd_list() {
   done
 }
 
+cmd_key() {
+  local n=${1:-}; valid_name $n
+  do_mount $n; ensure_layout $n; ensure_key $n
+  local pub=$(mount_of $n)/.airlock/ssh/id_ed25519.pub
+  cat "$pub"
+  pbcopy <"$pub" 2>/dev/null && info "public key copied to clipboard"
+}
+
 cmd_profile() { local n=${1:-}; valid_name $n; gen_profile $n }
 
 cmd_doctor() {
@@ -354,7 +405,7 @@ cmd_doctor() {
   (( ok ))
 }
 
-usage() { sed -n '2,11p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,12p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -369,6 +420,7 @@ main() {
     run)          cmd_run "$@" ;;
     close|c)      cmd_close "$@" ;;
     list|ls)      cmd_list ;;
+    key)          cmd_key "$@" ;;
     profile)      cmd_profile "$@" ;;
     doctor)       cmd_doctor ;;
     version|--version) print airlock $AIRLOCK_VERSION ;;

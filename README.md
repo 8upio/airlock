@@ -7,6 +7,7 @@ One encrypted, sandboxed workspace per client on macOS.
 ```
 airlock new acme          # encrypted 50 GB sparse volume, password in Keychain or 1Password
 airlock open acme         # mount + new sandboxed terminal window in ~/clients/acme
+airlock key acme          # show + copy the client's SSH public key
 airlock run acme -- claude
 airlock close --all       # unmount everything at the end of the day
 ```
@@ -19,7 +20,8 @@ airlock close --all       # unmount everything at the end of the day
 | Volume key | random 264-bit password | macOS Keychain (default) or 1Password (`AIRLOCK_SECRETS=op`) |
 | Filesystem view | only the client volume (rw) plus toolchains/dotfiles (ro) | Seatbelt profile via `sandbox-exec`, generated per client (`airlock profile acme`) |
 | Claude Code | own login, settings, MCP, history | `CLAUDE_CONFIG_DIR=<client>/.airlock/claude` |
-| Git | own identity / SSH key | `GIT_CONFIG_GLOBAL=<client>/.airlock/gitconfig` (includes your `~/.gitconfig`) |
+| Git | own identity | `GIT_CONFIG_GLOBAL=<client>/.airlock/gitconfig` (includes your `~/.gitconfig`) |
+| SSH | own key, config, known_hosts; no agent | `<client>/.airlock/ssh/`, `ssh`/`scp`/`sftp` shims and `GIT_SSH_COMMAND` use `-F` on it; `~/.ssh` and `SSH_AUTH_SOCK` are not visible |
 | Secrets | env vars per client | `<client>/.airlock/secrets.env`, `op://` references resolved by `op run` **outside** the sandbox |
 | Leftovers | history, caches | zsh history, XDG dirs, npm/pip/go caches all inside the client volume |
 
@@ -31,7 +33,8 @@ Layout of a client volume:
   repos/
   .airlock/
     secrets.env     KEY=value or KEY=op://Vault/Item/field
-    gitconfig       [user] / sshCommand for this client
+    gitconfig       [user] for this client
+    ssh/            id_ed25519, config, known_hosts (airlock key <client>)
     allow-read      extra read-only paths, one per line
     claude/         CLAUDE_CONFIG_DIR
     zsh/            ZDOTDIR, sources your normal rc files
