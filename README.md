@@ -23,7 +23,8 @@ airlock close --all       # unmount everything at the end of the day
 | Git | own identity | `GIT_CONFIG_GLOBAL=<client>/.airlock/gitconfig` (includes your `~/.gitconfig`) |
 | SSH | own key, config, known_hosts; no agent | `<client>/.airlock/ssh/`, `ssh`/`scp`/`sftp` shims and `GIT_SSH_COMMAND` use `-F` on it; `~/.ssh` and `SSH_AUTH_SOCK` are not visible |
 | Secrets | env vars per client | `<client>/.airlock/secrets.env`, `op://` references resolved by `op run` **outside** the sandbox |
-| Leftovers | history, caches | zsh history, XDG dirs, npm/pip/go caches all inside the client volume |
+| Tool configs | everything tools write to `~` (gh, aws, ngrok, docker, kube, npm, caches) | own `$HOME=<client>/.airlock/home`; your toolchains and dotfiles are mirrored in as read-only symlinks |
+| History | shell history | `<client>/.airlock/zsh_history` |
 
 Layout of a client volume:
 
@@ -38,7 +39,8 @@ Layout of a client volume:
     allow-read      extra read-only paths, one per line
     claude/         CLAUDE_CONFIG_DIR
     zsh/            ZDOTDIR, sources your normal rc files
-    cache/ state/ data/
+    home/           the client's $HOME: ~/.config/gh, ~/.aws, ngrok, ~/.docker, ...
+    bin/            ssh/scp/sftp wrappers
 ```
 
 ## Install
@@ -70,13 +72,22 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 - fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
 - Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
 
+## Per-client logins
+
+Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Two exceptions store tokens in the shared macOS keychain by default and need a flag:
+
+- `gh auth login --insecure-storage` (token goes to `~/.config/gh/hosts.yml` in the client volume, which is encrypted)
+- Docker Desktop's `credsStore: desktop` in `~/.docker/config.json`: remove that line in the client's config to keep `docker login` per client
+
+Toolchains in your real home (nvm, fnm, rustup, oh-my-zsh, ...) are read-only inside airlock. Install new versions outside, use them inside. Cargo's registry cache lives per client.
+
 ## Limits (v0.1)
 
 - **No network isolation.** Code in the sandbox can still send whatever it can read in the client volume anywhere. Use Docker `sbx` for clients where that matters.
 - **The login keychain file is readable and writable inside the sandbox** (`~/Library/Keychains`), because the Security framework opens it in-process and Claude Code stores its login there. The file is encrypted; reading items still needs securityd and its ACL prompts. Per-client API keys via `secrets.env` avoid the keychain entirely.
 - **Keychain and other Mach services stay reachable.** A process in the sandbox can ask `securityd` for Keychain items; macOS shows an access prompt for items it has no ACL for. 1Password is not reachable from inside (its socket lives under `~`).
 - **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
-- **Writes to `~` fail.** Tools that insist on writing to a fixed path in your home (e.g. Claude's auto-updater in `~/.local/share/claude`) cannot. Update tools outside airlock.
+- **Toolchains in your real home are read-only.** Claude's auto-updater, `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.
 - `sandbox-exec` is marked deprecated by Apple but is what Claude Code, Chrome and others build on.
 - The volume password is passed to `security`/`op` on the command line once during `airlock new`.
 
