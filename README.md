@@ -53,10 +53,17 @@ Layout of a client volume:
 ## Install
 
 ```
-git clone git@github.com:8upio/airlock.git ~/src/airlock
-~/src/airlock/install.sh          # symlinks ~/.local/bin/airlock, copies example config
+curl -fsSL https://github.com/8upio/airlock/releases/latest/download/get.sh | zsh
 airlock doctor
 ```
+
+Installs the latest release to `~/.local/share/airlock/<version>`, links `~/.local/bin/airlock` and copies an example config to `~/.config/airlock/config` if there is none. Run the same line again to update. A specific version: `AIRLOCK_VERSION=v0.4.1` in front of `zsh`. The download is checked against the release's SHA-256.
+
+From a checkout instead (for hacking on airlock): `git clone git@github.com:8upio/airlock.git && airlock/install.sh`.
+
+## Releasing
+
+Bump `AIRLOCK_VERSION` in `bin/airlock`, commit, then `git tag v<version> && git push --tags`. The `release` workflow checks syntax, runs a smoke test, packages `airlock.tar.gz` plus checksum and `get.sh`, and publishes the GitHub release. Pull requests run the same checks without publishing.
 
 Raycast: add `~/src/airlock/raycast` as a script directory (Raycast → Settings → Extensions → Script Commands). You get "Airlock Open", "Airlock New", "Airlock Close All" and "Airlock List".
 
