@@ -10,3 +10,7 @@
 
 # Extra read-only paths (relative to $HOME) for every client
 # AIRLOCK_ALLOW_READ+=(.config/nvim .vimrc)
+
+# Default tool modes for every client (isolated | shared | shared-ro)
+# AIRLOCK_TOOL_DEFAULT[gh]=shared
+# AIRLOCK_TOOL_DEFAULT[claude-bin]=shared
