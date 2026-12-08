@@ -1,23 +1,30 @@
 #!/bin/zsh
 # airlock: one encrypted, sandboxed workspace per client on macOS.
 #
-#   airlock new <client>        create encrypted volume + workspace layout
-#   airlock open <client>       mount and open a sandboxed terminal window
-#   airlock shell <client>      mount and enter the sandboxed shell here
-#   airlock run <client> -- cmd run one command inside the client sandbox
-#   airlock close <client>|-a   unmount one client or all
-#   airlock list                list clients and mount state
-#   airlock key <client>        create/show the client's SSH key (copies .pub)
-#   airlock profile <client>    print the generated Seatbelt profile
-#   airlock doctor              check dependencies and config
+#   airlock new <client>                 create encrypted volume + workspace layout
+#   airlock open <client>                mount and open a sandboxed terminal window
+#   airlock shell <client>               mount and enter the sandboxed shell here
+#   airlock run <client> -- cmd          run one command inside the client sandbox
+#   airlock close <client>|-a            unmount one client or all
+#   airlock list                         list clients and mount state
+#   airlock tools <client>               show which tools are isolated or shared
+#   airlock isolate <client> <tool...>   keep a tool's config/login inside the workspace
+#   airlock share <client> [--ro] <tool...>  pass a tool through from your real home
+#   airlock tools <client> <tool> default    back to the default mode
+#   airlock key <client>                 create/show the client's SSH key (copies .pub)
+#   airlock profile <client>             print the generated Seatbelt profile
+#   airlock doctor                       check dependencies and config
 
 emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.3.1
+AIRLOCK_VERSION=0.4.0
 
 # ---------- config ----------------------------------------------------------
+
+typeset -A AIRLOCK_TOOL_DEFAULT          # global per-tool default overrides
+typeset -a AIRLOCK_ALLOW_READ=()         # extra read-only paths for every client
 
 AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 [[ -r $AIRLOCK_CONFIG ]] && source "$AIRLOCK_CONFIG"
@@ -30,42 +37,11 @@ AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 : ${AIRLOCK_TERMINAL:=terminal}             # terminal | iterm | ghostty
 : ${AIRLOCK_SHELL:=/bin/zsh}
 
-# Read-only paths under $HOME the sandboxed shell may see (toolchains, dotfiles).
-# Extend in the config via AIRLOCK_ALLOW_READ+=(...) or per client in .airlock/allow-read
-typeset -a AIRLOCK_DEFAULT_READ=(
-  .zshenv .zprofile .zshrc .zlogin .oh-my-zsh .zsh .p10k.zsh
-  .gitconfig .config/git .gitignore_global
-  .config/direnv .config/mise .config/starship.toml .config/ghostty .terminfo
-  .local/bin .local/share/claude .local/share/mise .local/state/mise
-  .nvm .volta .bun .deno .cargo .rustup .pyenv .rbenv go/bin .orbstack/bin
-  .fnm
-  'Library/Application Support/fnm'
-  'Library/Application Support/Herd/config/nvm'
-  'Library/Application Support/Herd/bin'
-)
-(( ${+AIRLOCK_ALLOW_READ} )) || typeset -a AIRLOCK_ALLOW_READ=()
-
-# Read-write paths under $HOME. The login keychain is opened by the Security
-# framework inside the calling process (Claude Code stores its login there), so
-# it must be reachable. The file is encrypted; item access still goes through
-# securityd ACLs and prompts.
-typeset -a AIRLOCK_DEFAULT_RW=(
-  Library/Keychains
-)
-typeset -a AIRLOCK_DEFAULT_READ_LIB=(
-  Library/Preferences/com.apple.security.plist
-)
-
-# Each client gets its own $HOME (<client>/.airlock/home). Everything a tool
-# writes to ~ (gh, aws, ngrok, docker, kube, npm, ...) lands in the client volume.
-# The read-only paths above are mirrored into it as symlinks so rc files and
-# toolchains keep working. These are NOT mirrored because tools write into them:
-typeset -a AIRLOCK_NO_LINK=(.cargo go/bin)
-
 # ---------- helpers ---------------------------------------------------------
 
 die()  { print -ru2 -- "airlock: $*"; exit 1 }
 info() { print -r -- "airlock: $*" }
+warn() { print -ru2 -- "airlock: warning: $*" }
 
 valid_name() {
   [[ ${1:-} =~ '^[a-z0-9][a-z0-9-]{0,40}$' ]] || die "invalid client name '${1:-}' (use a-z, 0-9, -)"
@@ -173,42 +149,140 @@ Airlock workspace. Repos go into \`repos/\`. Client-specific settings live in \`
 EOF
 }
 
-# Generated files that are rewritten on every start (customize via
-# .airlock/zshrc.local and .airlock/ssh/config, which are only created once).
+
+# ---------- tool registry ---------------------------------------------------
+
+typeset -a TOOL_NAMES=()
+typeset -A TOOL_DEF TOOL_KIND TOOL_PATHS
+typeset -A WS_MODE                        # per-workspace overrides, loaded by load_ws
+
+load_registry() {
+  local f tname tdef tkind tpaths
+  for f in "${AIRLOCK_SELF:h:h}/share/tools.conf" "$HOME/.config/airlock/tools.conf"; do
+    [[ -r $f ]] || continue
+    while read -r tname tdef tkind tpaths || [[ -n ${tname:-} ]]; do
+      [[ -z ${tname:-} || $tname == \#* ]] && continue
+      (( ${TOOL_NAMES[(Ie)$tname]} )) || TOOL_NAMES+=($tname)
+      TOOL_DEF[$tname]=$tdef TOOL_KIND[$tname]=$tkind TOOL_PATHS[$tname]=${tpaths:-}
+    done <"$f"
+  done
+  (( ${#TOOL_NAMES} )) || die "tool registry not found (${AIRLOCK_SELF:h:h}/share/tools.conf)"
+}
+
+valid_mode() { [[ $1 == (isolated|shared|shared-ro) ]] || die "invalid mode '$1' (isolated | shared | shared-ro)" }
+valid_tool() { (( ${TOOL_NAMES[(Ie)$1]} )) || die "unknown tool '$1'. Known: ${(j:, :)TOOL_NAMES}" }
+
+load_ws() {   # client
+  WS_MODE=()
+  local f=$(mount_of $1)/.airlock/tools line
+  [[ -r $f ]] || return 0
+  while read -r line || [[ -n $line ]]; do
+    [[ -z $line || $line == \#* || $line != *=* ]] && continue
+    WS_MODE[${line%%=*}]=${line#*=}
+  done <"$f"
+}
+
+save_ws() {   # client
+  local f=$(mount_of $1)/.airlock/tools t
+  {
+    print -r -- "# airlock tool modes for this workspace (tool=isolated|shared|shared-ro)"
+    for t in ${(ko)WS_MODE}; do print -r -- "$t=${WS_MODE[$t]}"; done
+  } >"$f"
+}
+
+tool_mode() {   # tool  (needs load_ws first)
+  print -r -- ${WS_MODE[$1]:-${AIRLOCK_TOOL_DEFAULT[$1]:-${TOOL_DEF[$1]}}}
+}
+
+tool_source() {
+  if (( ${+WS_MODE[$1]} )); then print workspace
+  elif (( ${+AIRLOCK_TOOL_DEFAULT[$1]} )); then print global
+  else print default; fi
+}
+
+tool_paths() { print -rl -- ${(s:|:)TOOL_PATHS[$1]} }
+
+# Make the client $HOME match the tool modes: shared tools become symlinks to the
+# real home, isolated tools get their own files. Client data is never deleted:
+# switching an isolated tool to shared parks it as <path>.airlock-isolated.
+apply_tools() {   # client
+  local name=$1 a=$(mount_of $1)/.airlock
+  local h=${a:A}/home t mode rel src dst bak
+  for t in $TOOL_NAMES; do
+    mode=$(tool_mode $t)
+    for rel in ${(f)"$(tool_paths $t)"}; do
+      [[ -z $rel ]] && continue
+      src=$HOME/$rel dst=$h/$rel bak=$dst.airlock-isolated
+      # never create anything through a symlinked parent (it would land in the real home)
+      [[ -d ${dst:h} && ${dst:h:A} != $h && ${dst:h:A} != $h/* ]] && continue
+      if [[ $mode == isolated ]]; then
+        if [[ -L $dst && ${dst:A} == ${src:A} ]]; then rm -f "$dst"; fi
+        if [[ ! -e $dst && ! -L $dst && -e $bak ]]; then mv "$bak" "$dst"; fi
+      else
+        [[ -L $dst && ${dst:A} == ${src:A} ]] && continue
+        [[ -e $src || $mode == shared ]] || continue
+        if [[ -e $dst || -L $dst ]]; then
+          [[ -e $bak ]] && { warn "$t: $dst and $bak both exist, leaving $rel alone"; continue }
+          mv "$dst" "$bak"
+        fi
+        mkdir -p "${dst:h}"
+        [[ ${dst:h:A} == $h || ${dst:h:A} == $h/* ]] || continue
+        ln -s "$src" "$dst"
+      fi
+    done
+  done
+  # ad-hoc read-only extras (config + .airlock/allow-read)
+  for rel in ${(f)"$(extra_reads $name)"}; do
+    [[ -z $rel || $rel == /* ]] && continue
+    src=$HOME/$rel dst=$h/$rel
+    [[ -e $src && ! -e $dst && ! -L $dst ]] || continue
+    mkdir -p "${dst:h}"
+    [[ ${dst:h:A} == $h || ${dst:h:A} == $h/* ]] && ln -s "$src" "$dst"
+  done
+}
+
+extra_reads() {   # client -> one path per line
+  local f=$(mount_of $1)/.airlock/allow-read line
+  (( ${#AIRLOCK_ALLOW_READ} )) && print -rl -- $AIRLOCK_ALLOW_READ
+  [[ -r $f ]] || return 0
+  while read -r line || [[ -n $line ]]; do
+    [[ -z $line || $line == \#* ]] && continue
+    print -r -- "$line"
+  done <"$f"
+}
+
+# ---------- workspace layout (regenerated on every start) -------------------
+
 ensure_layout() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock f t
   mkdir -p "$a"/{zsh,bin,ssh,home}
   chmod 700 "$a/ssh" "$a/home"
+  load_ws $name
+  apply_tools $name
 
-  # client $HOME: mirror read-only toolchains and dotfiles as symlinks
-  local rel src dst
-  for rel in $AIRLOCK_DEFAULT_READ $AIRLOCK_DEFAULT_READ_LIB $AIRLOCK_DEFAULT_RW $AIRLOCK_ALLOW_READ; do
-    [[ $rel == /* ]] && continue
-    (( ${AIRLOCK_NO_LINK[(Ie)$rel]} )) && continue
-    src=$HOME/$rel dst=$a/home/$rel
-    [[ -e $src && ! -e $dst && ! -L $dst ]] || continue
-    mkdir -p "${dst:h}"
-    ln -s "$src" "$dst"
-  done
-
-  # zsh: load the user's normal rc files, then pin history, PATH and prompt to the client
+  # zsh: shared -> your real rc files, isolated -> rc files in the client $HOME
+  local rc='$AIRLOCK_REAL_HOME'
+  [[ $(tool_mode zsh) == isolated ]] && rc='$HOME'
   for f in .zshenv .zprofile .zlogin; do
-    print -r -- "[[ -r \$AIRLOCK_REAL_HOME/$f ]] && source \$AIRLOCK_REAL_HOME/$f" >"$a/zsh/$f"
+    print -r -- "[[ -r $rc/$f ]] && source $rc/$f" >"$a/zsh/$f"
   done
-  cat >"$a/zsh/.zshrc" <<'ZSHRC'
-[[ -r $AIRLOCK_REAL_HOME/.zshrc ]] && source $AIRLOCK_REAL_HOME/.zshrc
+  {
+    print -r -- "[[ -r $rc/.zshrc ]] && source $rc/.zshrc"
+    cat <<'ZSHRC'
 HISTFILE=$AIRLOCK_ROOT/.airlock/zsh_history
 SAVEHIST=${SAVEHIST:-50000}; HISTSIZE=${HISTSIZE:-50000}
 path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
-unset SSH_AUTH_SOCK
+[[ $AIRLOCK_SSH == isolated ]] && unset SSH_AUTH_SOCK
 [[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
 PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
 cd -q $AIRLOCK_ROOT 2>/dev/null
 ZSHRC
+  } >"$a/zsh/.zshrc"
 
-  # SSH: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
-  [[ -e $a/ssh/config ]] || cat >"$a/ssh/config" <<SSHCONF
+  # SSH isolated: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
+  if [[ $(tool_mode ssh) == isolated ]]; then
+    [[ -e $a/ssh/config ]] || cat >"$a/ssh/config" <<SSHCONF
 # SSH config for client '$name'. Used via ssh -F; ~/.ssh is not visible here.
 # Add per-host blocks above the Host * block.
 
@@ -219,11 +293,14 @@ Host *
   UserKnownHostsFile "$a/ssh/known_hosts"
   StrictHostKeyChecking accept-new
 SSHCONF
-  for t in ssh scp sftp; do
-    print -r -- "#!/bin/sh
+    for t in ssh scp sftp; do
+      print -r -- "#!/bin/sh
 exec /usr/bin/$t -F \"\$AIRLOCK_ROOT/.airlock/ssh/config\" \"\$@\"" >"$a/bin/$t"
-    chmod +x "$a/bin/$t"
-  done
+      chmod +x "$a/bin/$t"
+    done
+  else
+    rm -f "$a/bin"/{ssh,scp,sftp}
+  fi
 }
 
 ensure_key() {
@@ -237,16 +314,31 @@ ensure_key() {
 
 sb_quote() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; print -r -- "\"$s\"" }
 
+sb_path() {   # path -> subpath line(s), with the resolved path if it differs
+  print -r -- "  (subpath $(sb_quote $1))"
+  [[ -e $1 && ${1:A} != $1 ]] && print -r -- "  (subpath $(sb_quote ${1:A}))"
+  return 0
+}
+
 gen_profile() {
   local name=$1 root=$(mount_of $1)
-  local -a reads=($AIRLOCK_DEFAULT_READ $AIRLOCK_DEFAULT_READ_LIB $AIRLOCK_ALLOW_READ)
-  local f=$root/.airlock/allow-read line p
-  if [[ -r $f ]]; then
-    while read -r line || [[ -n $line ]]; do
-      [[ -z $line || $line == \#* ]] && continue
-      reads+=("$line")
-    done <"$f"
-  fi
+  local t mode rel p
+  local -a ro=() rw=()
+  load_ws $name
+  for t in $TOOL_NAMES; do
+    mode=$(tool_mode $t)
+    [[ $mode == isolated ]] && continue
+    for rel in ${(f)"$(tool_paths $t)"}; do
+      [[ -z $rel ]] && continue
+      p=$HOME/$rel
+      if [[ $mode == shared ]]; then rw+=($p); else [[ -e $p ]] && ro+=($p); fi
+    done
+  done
+  for rel in ${(f)"$(extra_reads $name)"}; do
+    [[ -z $rel ]] && continue
+    [[ $rel == /* ]] && p=$rel || p=$HOME/$rel
+    [[ -e $p ]] && ro+=($p)
+  done
 
   print -r -- ";; airlock $AIRLOCK_VERSION sandbox for client '$name'"
   print -r -- "(version 1)"
@@ -256,24 +348,17 @@ gen_profile() {
   print -r -- ";; must therefore name the same operations."
   print -r -- ";; nothing under /Users or /Volumes is readable or writable ..."
   print -r -- "(deny file-read-data file-write* (subpath \"/Users\") (subpath \"/Volumes\"))"
-  print -r -- ";; ... except these read-only toolchain and dotfile paths"
+  print -r -- ";; ... except tools shared read-only"
   print -r -- "(allow file-read-data"
   print -r -- "  (literal $(sb_quote $HOME))"
-  for p in $reads; do
-    [[ $p == /* ]] || p=$HOME/$p
-    [[ -e $p ]] || continue
-    print -r -- "  (subpath $(sb_quote $p))"
-    [[ ${p:A} != $p ]] && print -r -- "  (subpath $(sb_quote ${p:A}))"
-  done
+  for p in $ro; do sb_path $p; done
   print -r -- ")"
-  print -r -- ";; ... read-write system bits (login keychain)"
-  print -r -- "(allow file-read-data file-write*"
-  for p in $AIRLOCK_DEFAULT_RW; do
-    p=$HOME/$p
-    [[ -e $p ]] || continue
-    print -r -- "  (subpath $(sb_quote $p))"
-  done
-  print -r -- ")"
+  if (( ${#rw} )); then
+    print -r -- ";; ... tools shared read-write"
+    print -r -- "(allow file-read-data file-write*"
+    for p in $rw; do sb_path $p; done
+    print -r -- ")"
+  fi
   print -r -- ";; ... and the client volume, read-write"
   print -r -- "(allow file-read-data file-write* (subpath $(sb_quote ${root:A})))"
 }
@@ -291,22 +376,26 @@ sandbox_exec() {   # name cmd...
     AIRLOCK_ROOT=$root
     HOME=$a/home
     AIRLOCK_REAL_HOME=$HOME
-    CLAUDE_CONFIG_DIR=$a/claude
-    DISABLE_AUTOUPDATER=1
     GIT_CONFIG_GLOBAL=$a/gitconfig
     ZDOTDIR=$a/zsh
     HISTFILE=$a/zsh_history
     PATH=$a/bin:$PATH
-    GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'"
-    SSH_AUTH_SOCK=
+    AIRLOCK_SSH=$(tool_mode ssh)
   )
+  [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
+  [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
+  [[ $(tool_mode ssh) == isolated ]] && env+=(GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'" SSH_AUTH_SOCK=)
 
-  # Toolchains installed in the real home keep pointing there (read-only).
-  [[ -d $HOME/.rustup ]] && env+=(RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup})
-  local fnm_dir=${FNM_DIR:-}
-  [[ -z $fnm_dir && -d "$HOME/Library/Application Support/fnm" ]] && fnm_dir="$HOME/Library/Application Support/fnm"
-  [[ -z $fnm_dir && -d $HOME/.local/share/fnm ]] && fnm_dir=$HOME/.local/share/fnm
-  [[ -n $fnm_dir ]] && env+=(FNM_DIR=$fnm_dir)
+  # Toolchains installed in the real home keep pointing there.
+  if [[ $(tool_mode rust) != isolated && -d $HOME/.rustup ]]; then
+    env+=(RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup})
+  fi
+  if [[ $(tool_mode node) != isolated ]]; then
+    local fnm_dir=${FNM_DIR:-}
+    [[ -z $fnm_dir && -d "$HOME/Library/Application Support/fnm" ]] && fnm_dir="$HOME/Library/Application Support/fnm"
+    [[ -z $fnm_dir && -d $HOME/.local/share/fnm ]] && fnm_dir=$HOME/.local/share/fnm
+    [[ -n $fnm_dir ]] && env+=(FNM_DIR=$fnm_dir)
+  fi
 
   local -a cmd=(env $env /usr/bin/sandbox-exec -f "$profile" "$@")
 
@@ -399,11 +488,60 @@ cmd_key() {
   pbcopy <"$pub" 2>/dev/null && info "public key copied to clipboard"
 }
 
+
+cmd_tools() {   # client [tool mode|default]
+  local n=${1:-}; valid_name $n; shift
+  do_mount $n; load_ws $n
+  if (( $# )); then
+    (( $# == 2 )) || die "usage: airlock tools <client> <tool> <isolated|shared|shared-ro|default>"
+    set_mode $n $2 $1
+    return
+  fi
+  local t mode src mark
+  printf '%-12s %-10s %-9s %-10s %s\n' TOOL MODE KIND SET-BY PATHS
+  for t in $TOOL_NAMES; do
+    mode=$(tool_mode $t) src=$(tool_source $t)
+    printf '%-12s %-10s %-9s %-10s %s\n' $t $mode ${TOOL_KIND[$t]} $src "${TOOL_PATHS[$t]//|/, }"
+  done
+}
+
+set_mode() {   # client mode tool...
+  local n=$1 mode=$2; shift 2
+  (( $# )) || die "no tool given. Known: ${(j:, :)TOOL_NAMES}"
+  [[ $mode == default ]] || valid_mode $mode
+  local t
+  for t in "$@"; do
+    valid_tool $t
+    if [[ $mode == default ]]; then unset "WS_MODE[$t]"
+    else WS_MODE[$t]=$mode; fi
+    [[ $mode == shared* && ${TOOL_KIND[$t]} == token ]] && \
+      warn "$t holds credentials; '$n' now uses your own $t login and config"
+    info "$t -> $(tool_mode $t) in $n"
+  done
+  save_ws $n
+  ensure_layout $n
+  info "takes effect in the next airlock shell/open for $n"
+}
+
+cmd_isolate() {
+  local n=${1:-}; valid_name $n; shift
+  do_mount $n; load_ws $n
+  set_mode $n isolated "$@"
+}
+
+cmd_share() {
+  local n=${1:-}; valid_name $n; shift
+  local mode=shared
+  [[ ${1:-} == --ro ]] && { mode=shared-ro; shift }
+  do_mount $n; load_ws $n
+  set_mode $n $mode "$@"
+}
+
 cmd_profile() { local n=${1:-}; valid_name $n; gen_profile $n }
 
 cmd_doctor() {
   local ok=1 t
-  for t in hdiutil sandbox-exec security openssl osascript; do
+  for t in hdiutil sandbox-exec security openssl osascript ssh-keygen; do
     command -v $t >/dev/null && print "✓ $t" || { print "✗ $t"; ok=0 }
   done
   if [[ $AIRLOCK_SECRETS == op ]] || grep -qs 'op://' "$AIRLOCK_MOUNTS"/*/.airlock/secrets.env(N); then
@@ -413,10 +551,11 @@ cmd_doctor() {
   print "mounts:   $AIRLOCK_MOUNTS"
   print "secrets:  $AIRLOCK_SECRETS"
   print "terminal: $AIRLOCK_TERMINAL"
+  print "tools:    ${#TOOL_NAMES} in registry"
   (( ok ))
 }
 
-usage() { sed -n '2,12p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,17p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -424,6 +563,7 @@ main() {
     profile|help|-h|--help|version|--version) ;;
     *) require_macos ;;
   esac
+  load_registry
   case $sub in
     new)          cmd_new "$@" ;;
     open|o)       cmd_open "$@" ;;
@@ -431,6 +571,9 @@ main() {
     run)          cmd_run "$@" ;;
     close|c)      cmd_close "$@" ;;
     list|ls)      cmd_list ;;
+    tools|t)      cmd_tools "$@" ;;
+    isolate)      cmd_isolate "$@" ;;
+    share)        cmd_share "$@" ;;
     key)          cmd_key "$@" ;;
     profile)      cmd_profile "$@" ;;
     doctor)       cmd_doctor ;;

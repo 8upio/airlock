@@ -72,6 +72,25 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 - fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
 - Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
 
+## Tools: isolated or shared, per workspace
+
+Every tool is either **isolated** (its config and login live in the client's own `$HOME` inside the volume), **shared-ro** (your real files are mirrored in read-only) or **shared** (mirrored in read-write). Defaults: everything that holds credentials is isolated, toolchains and your shell setup are shared read-only.
+
+```
+airlock tools acme                 # table: tool, mode, kind, set by (default/global/workspace), paths
+airlock isolate acme aws gh        # these keep their own config/login in acme
+airlock share acme aws             # acme uses your real ~/.aws (warns: holds credentials)
+airlock share acme --ro zsh        # read-only pass-through
+airlock tools acme aws default     # back to the default
+```
+
+- Registry: `share/tools.conf` (aws, gh, ngrok, docker, kube, npm, gcloud, azure, terraform, claude, ssh, node, rust, ...). Add or override tools in `~/.config/airlock/tools.conf`, same format.
+- Global defaults for all clients: `AIRLOCK_TOOL_DEFAULT[aws]=shared-ro` in `~/.config/airlock/config`.
+- Per workspace state: `<client>/.airlock/tools`.
+- Switching never deletes client data: an isolated config that gets replaced by a shared one is parked as `<path>.airlock-isolated` and comes back when you isolate again.
+- Changes apply on the next `airlock open` / `airlock shell`.
+- Special tools: `claude` isolated sets `CLAUDE_CONFIG_DIR` to the workspace; `ssh` isolated means per-client key, no agent; `claude-bin` shared lets Claude update itself (share `localbin` too, the updater rewrites `~/.local/bin/claude`); `zsh` isolated means the shell reads rc files from the client `$HOME` only.
+
 ## Per-client logins
 
 Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Two exceptions store tokens in the shared macOS keychain by default and need a flag:
