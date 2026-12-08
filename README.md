@@ -1,0 +1,76 @@
+# airlock
+
+One encrypted, sandboxed workspace per client on macOS.
+
+`airlock open acme` mounts the client's encrypted volume, opens a terminal in it and locks that terminal (and everything started from it, Claude Code included) into the client's folder: other clients, `~/.ssh`, `~/.aws`, your Documents and every other folder in your home are unreadable. Each client gets its own Claude Code login and config, git identity, shell history, caches and secrets.
+
+```
+airlock new acme          # encrypted 50 GB sparse volume, password in Keychain or 1Password
+airlock open acme         # mount + new sandboxed terminal window in ~/clients/acme
+airlock run acme -- claude
+airlock close --all       # unmount everything at the end of the day
+```
+
+## How it works
+
+| Layer | What | Mechanism |
+|---|---|---|
+| Data at rest | one APFS volume per client | `hdiutil` encrypted sparsebundle in `~/Airlock/`, mounted at `~/clients/<client>` |
+| Volume key | random 264-bit password | macOS Keychain (default) or 1Password (`AIRLOCK_SECRETS=op`) |
+| Filesystem view | only the client volume (rw) plus toolchains/dotfiles (ro) | Seatbelt profile via `sandbox-exec`, generated per client (`airlock profile acme`) |
+| Claude Code | own login, settings, MCP, history | `CLAUDE_CONFIG_DIR=<client>/.airlock/claude` |
+| Git | own identity / SSH key | `GIT_CONFIG_GLOBAL=<client>/.airlock/gitconfig` (includes your `~/.gitconfig`) |
+| Secrets | env vars per client | `<client>/.airlock/secrets.env`, `op://` references resolved by `op run` **outside** the sandbox |
+| Leftovers | history, caches | zsh history, XDG dirs, npm/pip/go caches all inside the client volume |
+
+Layout of a client volume:
+
+```
+~/clients/acme/
+  README.md
+  repos/
+  .airlock/
+    secrets.env     KEY=value or KEY=op://Vault/Item/field
+    gitconfig       [user] / sshCommand for this client
+    allow-read      extra read-only paths, one per line
+    claude/         CLAUDE_CONFIG_DIR
+    zsh/            ZDOTDIR, sources your normal rc files
+    cache/ state/ data/
+```
+
+## Install
+
+```
+git clone git@github.com:8upio/airlock.git ~/src/airlock
+~/src/airlock/install.sh          # symlinks ~/.local/bin/airlock, copies example config
+airlock doctor
+```
+
+Raycast: add `~/src/airlock/raycast` as a script directory (Raycast → Settings → Extensions → Script Commands). You get "Airlock Open", "Airlock New", "Airlock Close All" and "Airlock List".
+
+## Config
+
+`~/.config/airlock/config` (plain zsh, see `config.example`):
+
+```zsh
+AIRLOCK_TERMINAL=ghostty            # terminal | iterm | ghostty
+AIRLOCK_SECRETS=op                  # keychain | op
+AIRLOCK_OP_VAULT=Airlock
+AIRLOCK_ALLOW_READ+=(.config/nvim)  # more read-only paths for every client
+```
+
+## Limits (v0.1)
+
+- **No network isolation.** Code in the sandbox can still send whatever it can read in the client volume anywhere. Use Docker `sbx` for clients where that matters.
+- **Keychain and other Mach services stay reachable.** A process in the sandbox can ask `securityd` for Keychain items; macOS shows an access prompt for items it has no ACL for. 1Password is not reachable from inside (its socket lives under `~`).
+- **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
+- **Writes to `~` fail.** Tools that insist on writing to a fixed path in your home (e.g. Claude's auto-updater in `~/.local/share/claude`) cannot. Update tools outside airlock.
+- `sandbox-exec` is marked deprecated by Apple but is what Claude Code, Chrome and others build on.
+- The volume password is passed to `security`/`op` on the command line once during `airlock new`.
+
+## Roadmap
+
+- menu bar app (client list, mount state, open/close)
+- optional isolated `$HOME` per client
+- network allowlist per client (proxy)
+- `airlock new --from template`

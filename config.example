@@ -1,0 +1,12 @@
+# ~/.config/airlock/config (sourced by zsh)
+
+# AIRLOCK_VAULTS=$HOME/Airlock        # encrypted .sparsebundle files
+# AIRLOCK_MOUNTS=$HOME/clients        # mount points
+# AIRLOCK_SIZE=50g                    # max size of new volumes (sparse, grows on demand)
+# AIRLOCK_SECRETS=keychain            # keychain | op
+# AIRLOCK_OP_VAULT=Airlock            # 1Password vault for volume passwords
+# AIRLOCK_TERMINAL=terminal           # terminal | iterm | ghostty
+# AIRLOCK_SHELL=/bin/zsh
+
+# Extra read-only paths (relative to $HOME) for every client
+# AIRLOCK_ALLOW_READ+=(.config/nvim .vimrc)
