@@ -59,6 +59,14 @@ AIRLOCK_OP_VAULT=Airlock
 AIRLOCK_ALLOW_READ+=(.config/nvim)  # more read-only paths for every client
 ```
 
+## Shell setup
+
+Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
+
+- Things that should not run in a client sandbox (personal AWS helpers, tokens) can be skipped with `[[ -z $AIRLOCK ]] && source ~/.aws/whatever.zsh`.
+- fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
+- Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
+
 ## Limits (v0.1)
 
 - **No network isolation.** Code in the sandbox can still send whatever it can read in the client volume anywhere. Use Docker `sbx` for clients where that matters.
