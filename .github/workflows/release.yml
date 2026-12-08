@@ -1,0 +1,75 @@
+name: release
+
+# Push a tag like v0.5.0 (must match AIRLOCK_VERSION in bin/airlock) to build
+# the package and publish a GitHub release with the one-line installer.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
+      - name: Syntax check
+        run: |
+          for f in bin/airlock share/banner.zsh get.sh install.sh raycast/*.sh; do
+            zsh -n "$f"
+          done
+
+      - name: Smoke test (help, registry, profile generation)
+        run: |
+          zsh bin/airlock help >/dev/null
+          zsh bin/airlock version
+          mkdir -p "$HOME/clients/ci"
+          zsh bin/airlock profile ci | grep -q '(deny file-read-data file-write\* (subpath "/Users")'
+
+      - name: Version
+        id: v
+        run: |
+          code=$(sed -n 's/^AIRLOCK_VERSION=//p' bin/airlock)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$code" ]] || { echo "tag $GITHUB_REF_NAME does not match AIRLOCK_VERSION=$code"; exit 1; }
+          fi
+          echo "version=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        run: |
+          v=${{ steps.v.outputs.version }}
+          d=dist/airlock-$v
+          mkdir -p "$d"
+          cp -R bin share raycast README.md config.example install.sh "$d/"
+          echo "v$v" > "$d/VERSION"
+          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh
+          tar -C dist -czf dist/airlock.tar.gz "airlock-$v"
+          cp dist/airlock.tar.gz "dist/airlock-$v.tar.gz"
+          (cd dist && sha256sum airlock.tar.gz > airlock.tar.gz.sha256 && sha256sum "airlock-$v.tar.gz" > "airlock-$v.tar.gz.sha256")
+          cp get.sh dist/get.sh
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airlock-${{ steps.v.outputs.version }}
+          path: dist/*
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.v.outputs.version }}
+          gh release create "v$v" \
+            dist/airlock.tar.gz dist/airlock.tar.gz.sha256 \
+            "dist/airlock-$v.tar.gz" "dist/airlock-$v.tar.gz.sha256" \
+            dist/get.sh \
+            --title "airlock v$v" --generate-notes
