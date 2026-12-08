@@ -72,6 +72,10 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 - fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
 - Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
 
+## Start banner
+
+Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
+
 ## Tools: isolated or shared, per workspace
 
 Every tool is either **isolated** (its config and login live in the client's own `$HOME` inside the volume), **shared-ro** (your real files are mirrored in read-only) or **shared** (mirrored in read-write). Defaults: everything that holds credentials is isolated, toolchains and your shell setup are shared read-only.

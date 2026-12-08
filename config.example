@@ -7,6 +7,7 @@
 # AIRLOCK_OP_VAULT=Airlock            # 1Password vault for volume passwords
 # AIRLOCK_TERMINAL=terminal           # terminal | iterm | ghostty
 # AIRLOCK_SHELL=/bin/zsh
+# AIRLOCK_BANNER=0                    # no logo/status when the shell starts
 
 # Extra read-only paths (relative to $HOME) for every client
 # AIRLOCK_ALLOW_READ+=(.config/nvim .vimrc)

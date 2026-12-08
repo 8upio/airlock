@@ -19,7 +19,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.4.0
+AIRLOCK_VERSION=0.4.1
 
 # ---------- config ----------------------------------------------------------
 
@@ -36,6 +36,7 @@ AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 : ${AIRLOCK_OP_VAULT:=Airlock}              # 1Password vault for volume passwords
 : ${AIRLOCK_TERMINAL:=terminal}             # terminal | iterm | ghostty
 : ${AIRLOCK_SHELL:=/bin/zsh}
+: ${AIRLOCK_BANNER:=1}                      # 0 = no banner when the shell starts
 
 # ---------- helpers ---------------------------------------------------------
 
@@ -277,8 +278,20 @@ path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
 [[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
 PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
 cd -q $AIRLOCK_ROOT 2>/dev/null
+[[ $AIRLOCK_BANNER != 0 && -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh
 ZSHRC
   } >"$a/zsh/.zshrc"
+
+  # banner + status snapshot (the sandbox cannot read the airlock repo or registry)
+  cp -f "${AIRLOCK_SELF:h:h}/share/banner.zsh" "$a/zsh/banner.zsh" 2>/dev/null || true
+  local -a iso=() shr=()
+  for t in $TOOL_NAMES; do
+    case "${TOOL_KIND[$t]}:$(tool_mode $t)" in
+      token:isolated) iso+=($t) ;;
+      token:*|*:shared) shr+=($t) ;;
+    esac
+  done
+  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" >"$a/zsh/status"
 
   # SSH isolated: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
   if [[ $(tool_mode ssh) == isolated ]]; then
@@ -381,6 +394,7 @@ sandbox_exec() {   # name cmd...
     HISTFILE=$a/zsh_history
     PATH=$a/bin:$PATH
     AIRLOCK_SSH=$(tool_mode ssh)
+    AIRLOCK_BANNER=$AIRLOCK_BANNER
   )
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
