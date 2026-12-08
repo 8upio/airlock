@@ -1,0 +1,349 @@
+#!/bin/zsh
+# airlock: one encrypted, sandboxed workspace per client on macOS.
+#
+#   airlock new <client>        create encrypted volume + workspace layout
+#   airlock open <client>       mount and open a sandboxed terminal window
+#   airlock shell <client>      mount and enter the sandboxed shell here
+#   airlock run <client> -- cmd run one command inside the client sandbox
+#   airlock close <client>|-a   unmount one client or all
+#   airlock list                list clients and mount state
+#   airlock profile <client>    print the generated Seatbelt profile
+#   airlock doctor              check dependencies and config
+
+emulate -L zsh
+setopt err_exit pipe_fail no_unset
+
+AIRLOCK_SELF=${0:A}
+AIRLOCK_VERSION=0.1.0
+
+# ---------- config ----------------------------------------------------------
+
+AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
+[[ -r $AIRLOCK_CONFIG ]] && source "$AIRLOCK_CONFIG"
+
+: ${AIRLOCK_VAULTS:=$HOME/Airlock}          # where the .sparsebundle files live
+: ${AIRLOCK_MOUNTS:=$HOME/clients}          # where volumes get mounted
+: ${AIRLOCK_SIZE:=50g}                      # max size of a new volume (sparse)
+: ${AIRLOCK_SECRETS:=keychain}              # keychain | op
+: ${AIRLOCK_OP_VAULT:=Airlock}              # 1Password vault for volume passwords
+: ${AIRLOCK_TERMINAL:=terminal}             # terminal | iterm | ghostty
+: ${AIRLOCK_SHELL:=/bin/zsh}
+
+# Read-only paths under $HOME the sandboxed shell may see (toolchains, dotfiles).
+# Extend in the config via AIRLOCK_ALLOW_READ+=(...) or per client in .airlock/allow-read
+typeset -a AIRLOCK_DEFAULT_READ=(
+  .zshenv .zprofile .zshrc .zlogin .oh-my-zsh .zsh .p10k.zsh
+  .gitconfig .config/git .gitignore_global
+  .config/direnv .config/mise .config/starship.toml .config/ghostty .terminfo
+  .local/bin .local/share/claude .local/share/mise .local/state/mise
+  .nvm .volta .bun .deno .cargo .rustup .pyenv .rbenv go/bin .orbstack/bin
+  .npmrc
+)
+(( ${+AIRLOCK_ALLOW_READ} )) || typeset -a AIRLOCK_ALLOW_READ=()
+
+# ---------- helpers ---------------------------------------------------------
+
+die()  { print -ru2 -- "airlock: $*"; exit 1 }
+info() { print -r -- "airlock: $*" }
+
+valid_name() {
+  [[ ${1:-} =~ '^[a-z0-9][a-z0-9-]{0,40}$' ]] || die "invalid client name '${1:-}' (use a-z, 0-9, -)"
+}
+
+bundle_of() { print -r -- "$AIRLOCK_VAULTS/$1.sparsebundle" }
+mount_of()  { print -r -- "$AIRLOCK_MOUNTS/$1" }
+
+is_mounted() {
+  local mnt=$(mount_of $1)
+  /sbin/mount | grep -qF " on ${mnt} ("
+}
+
+require_macos() { [[ $(uname -s) == Darwin ]] || die "macOS only" }
+
+# ---------- secrets ---------------------------------------------------------
+
+secret_store() {   # name password
+  case $AIRLOCK_SECRETS in
+    keychain)
+      security add-generic-password -U -s airlock -a "$1" -l "airlock: $1" -w "$2" >/dev/null ;;
+    op)
+      op item create --vault "$AIRLOCK_OP_VAULT" --category password \
+        --title "airlock-$1" "password=$2" >/dev/null ;;
+    *) die "unknown AIRLOCK_SECRETS=$AIRLOCK_SECRETS" ;;
+  esac
+}
+
+secret_read() {    # name
+  case $AIRLOCK_SECRETS in
+    keychain) security find-generic-password -s airlock -a "$1" -w ;;
+    op)       op read "op://$AIRLOCK_OP_VAULT/airlock-$1/password" ;;
+    *) die "unknown AIRLOCK_SECRETS=$AIRLOCK_SECRETS" ;;
+  esac
+}
+
+# ---------- volume ----------------------------------------------------------
+
+do_mount() {
+  local name=$1 bundle=$(bundle_of $1) mnt=$(mount_of $1)
+  [[ -d $bundle ]] || die "no such client '$name' ($bundle). Create it with: airlock new $name"
+  is_mounted $name && return 0
+  mkdir -p "$mnt"
+  secret_read $name | tr -d '\n' | hdiutil attach -quiet -stdinpass -owners on \
+    -mountpoint "$mnt" "$bundle" || die "mount failed for $name"
+}
+
+do_unmount() {
+  local name=$1 force=${2:-}
+  is_mounted $name || return 0
+  hdiutil detach -quiet ${force:+-force} "$(mount_of $name)" || die "unmount failed for $name (open files? try: airlock close -f $name)"
+  rmdir "$(mount_of $name)" 2>/dev/null || true
+  info "closed $name"
+}
+
+# ---------- workspace layout ------------------------------------------------
+
+scaffold() {
+  local name=$1 root=$(mount_of $1)
+  local a=$root/.airlock
+  mkdir -p "$a"/{claude,zsh,cache,state,data} "$root/repos"
+
+  cat >"$a/gitconfig" <<EOF
+# Global git config for client '$name' (GIT_CONFIG_GLOBAL points here).
+[include]
+	path = $HOME/.gitconfig
+#[user]
+#	name = Your Name
+#	email = you@$name.example
+#[core]
+#	sshCommand = ssh -i ~/.ssh/$name -o IdentitiesOnly=yes
+EOF
+
+  cat >"$a/secrets.env" <<'EOF'
+# Environment for this client. Values may be 1Password references; they are
+# resolved by `op run` OUTSIDE the sandbox before the shell starts.
+# GITHUB_TOKEN=op://Client-Vault/GitHub/token
+# ANTHROPIC_API_KEY=op://Client-Vault/Anthropic/credential
+# AWS_PROFILE=client
+EOF
+
+  cat >"$a/allow-read" <<'EOF'
+# Extra read-only paths for this client, one per line. Relative paths are
+# relative to $HOME. Example:
+# .ssh/client_ed25519
+EOF
+
+  # zsh: load the user's normal rc files, then pin history and prompt to the client
+  local f
+  for f in .zshenv .zprofile .zlogin; do
+    print -r -- "[[ -r \$HOME/$f ]] && source \$HOME/$f" >"$a/zsh/$f"
+  done
+  cat >"$a/zsh/.zshrc" <<'EOF'
+[[ -r $HOME/.zshrc ]] && source $HOME/.zshrc
+HISTFILE=$AIRLOCK_ROOT/.airlock/zsh_history
+SAVEHIST=${SAVEHIST:-50000}; HISTSIZE=${HISTSIZE:-50000}
+[[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
+PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
+cd -q $AIRLOCK_ROOT 2>/dev/null
+EOF
+
+  cat >"$a/claude/settings.json" <<'EOF'
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json"
+}
+EOF
+
+  cat >"$root/README.md" <<EOF
+# $name
+
+Airlock workspace. Repos go into \`repos/\`. Client-specific settings live in \`.airlock/\`:
+
+- \`secrets.env\`  environment, 1Password references allowed
+- \`gitconfig\`    git identity / SSH key for this client
+- \`allow-read\`   extra read-only paths outside this volume
+- \`claude/\`      Claude Code config and login (CLAUDE_CONFIG_DIR)
+EOF
+}
+
+# ---------- sandbox ---------------------------------------------------------
+
+sb_quote() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; print -r -- "\"$s\"" }
+
+gen_profile() {
+  local name=$1 root=$(mount_of $1)
+  local -a reads=($AIRLOCK_DEFAULT_READ $AIRLOCK_ALLOW_READ)
+  local f=$root/.airlock/allow-read line p
+  if [[ -r $f ]]; then
+    while read -r line || [[ -n $line ]]; do
+      [[ -z $line || $line == \#* ]] && continue
+      reads+=("$line")
+    done <"$f"
+  fi
+
+  print -r -- ";; airlock $AIRLOCK_VERSION sandbox for client '$name'"
+  print -r -- "(version 1)"
+  print -r -- "(allow default)"
+  print -r -- ";; nothing under /Users or /Volumes is readable or writable ..."
+  print -r -- "(deny file-read-data file-write* (subpath \"/Users\") (subpath \"/Volumes\"))"
+  print -r -- ";; ... except these read-only toolchain and dotfile paths"
+  print -r -- "(allow file-read*"
+  print -r -- "  (literal $(sb_quote $HOME))"
+  for p in $reads; do
+    [[ $p == /* ]] || p=$HOME/$p
+    [[ -e $p ]] || continue
+    print -r -- "  (subpath $(sb_quote $p))"
+    [[ ${p:A} != $p ]] && print -r -- "  (subpath $(sb_quote ${p:A}))"
+  done
+  print -r -- ")"
+  print -r -- ";; ... and the client volume, read-write"
+  print -r -- "(allow file-read* file-write* (subpath $(sb_quote ${root:A})))"
+}
+
+sandbox_exec() {   # name cmd...
+  local name=$1; shift
+  local root=$(mount_of $name)
+  local a=$root/.airlock
+  local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
+  gen_profile $name >"$profile"
+
+  local -a env=(
+    AIRLOCK=$name
+    AIRLOCK_ROOT=$root
+    CLAUDE_CONFIG_DIR=$a/claude
+    GIT_CONFIG_GLOBAL=$a/gitconfig
+    ZDOTDIR=$a/zsh
+    HISTFILE=$a/zsh_history
+    XDG_CACHE_HOME=$a/cache
+    XDG_STATE_HOME=$a/state
+    XDG_DATA_HOME=$a/data
+    npm_config_cache=$a/cache/npm
+    PIP_CACHE_DIR=$a/cache/pip
+    GOCACHE=$a/cache/go
+    GOMODCACHE=$a/cache/gomod
+    LESSHISTFILE=-
+    NODE_REPL_HISTORY=
+    PYTHON_HISTORY=$a/state/python_history
+  )
+
+  local -a cmd=(env $env /usr/bin/sandbox-exec -f "$profile" "$@")
+
+  # Resolve secrets outside the sandbox: the sandboxed process never talks to 1Password.
+  if [[ -r $a/secrets.env ]] && grep -qvE '^[[:space:]]*(#|$)' "$a/secrets.env"; then
+    if grep -q 'op://' "$a/secrets.env"; then
+      command -v op >/dev/null || die "secrets.env uses op:// but the 1Password CLI is missing"
+      cmd=(op run --no-masking --env-file="$a/secrets.env" -- $cmd)
+    else
+      cmd=(env ${(f)"$(grep -vE '^[[:space:]]*(#|$)' "$a/secrets.env")"} $cmd)
+    fi
+  fi
+
+  cd "$root"
+  exec $cmd
+}
+
+# ---------- terminal --------------------------------------------------------
+
+open_terminal() {
+  local name=$1
+  local cmd="'$AIRLOCK_SELF' shell $name"
+  case $AIRLOCK_TERMINAL in
+    terminal)
+      osascript -e "tell application \"Terminal\" to do script \"$cmd\"" \
+                -e 'tell application "Terminal" to activate' >/dev/null ;;
+    iterm)
+      osascript -e "tell application \"iTerm\" to create window with default profile command \"$cmd\"" \
+                -e 'tell application "iTerm" to activate' >/dev/null ;;
+    ghostty)
+      open -na Ghostty --args --title="airlock: $name" -e "$AIRLOCK_SELF" shell "$name" ;;
+    *) die "unknown AIRLOCK_TERMINAL=$AIRLOCK_TERMINAL" ;;
+  esac
+}
+
+# ---------- commands --------------------------------------------------------
+
+cmd_new() {
+  local name=${1:-}; valid_name $name
+  local bundle=$(bundle_of $name)
+  [[ -e $bundle ]] && die "$name already exists ($bundle)"
+  mkdir -p "$AIRLOCK_VAULTS"
+  local pw=$(openssl rand -base64 33 | tr -d '\n')
+  secret_store $name "$pw"
+  print -rn -- "$pw" | hdiutil create -quiet -stdinpass -encryption AES-256 \
+    -type SPARSEBUNDLE -fs APFS -size "$AIRLOCK_SIZE" -volname "airlock-$name" "$bundle" \
+    || die "hdiutil create failed"
+  unset pw
+  do_mount $name
+  scaffold $name
+  info "created $name -> $(mount_of $name) (volume password stored in $AIRLOCK_SECRETS)"
+}
+
+cmd_open()  { local n=${1:-}; valid_name $n; do_mount $n; open_terminal $n }
+cmd_shell() { local n=${1:-}; valid_name $n; do_mount $n; sandbox_exec $n "$AIRLOCK_SHELL" -l }
+
+cmd_run() {
+  local n=${1:-}; valid_name $n; shift
+  [[ ${1:-} == -- ]] && shift
+  (( $# )) || die "usage: airlock run <client> -- <command...>"
+  do_mount $n
+  sandbox_exec $n "$@"
+}
+
+cmd_close() {
+  local force=
+  [[ ${1:-} == -f ]] && { force=1; shift }
+  if [[ ${1:-} == -a || ${1:-} == --all ]]; then
+    local b
+    for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do do_unmount ${${b:t}%.sparsebundle} $force; done
+  else
+    local n=${1:-}; valid_name $n; do_unmount $n $force
+  fi
+}
+
+cmd_list() {
+  local b n
+  for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
+    n=${${b:t}%.sparsebundle}
+    if is_mounted $n; then print -r -- "● $n  $(mount_of $n)"; else print -r -- "○ $n"; fi
+  done
+}
+
+cmd_profile() { local n=${1:-}; valid_name $n; gen_profile $n }
+
+cmd_doctor() {
+  local ok=1 t
+  for t in hdiutil sandbox-exec security openssl osascript; do
+    command -v $t >/dev/null && print "✓ $t" || { print "✗ $t"; ok=0 }
+  done
+  if [[ $AIRLOCK_SECRETS == op ]] || grep -qs 'op://' "$AIRLOCK_MOUNTS"/*/.airlock/secrets.env(N); then
+    command -v op >/dev/null && print "✓ op (1Password CLI)" || { print "✗ op (1Password CLI)"; ok=0 }
+  fi
+  print "vaults:   $AIRLOCK_VAULTS"
+  print "mounts:   $AIRLOCK_MOUNTS"
+  print "secrets:  $AIRLOCK_SECRETS"
+  print "terminal: $AIRLOCK_TERMINAL"
+  (( ok ))
+}
+
+usage() { sed -n '2,11p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+
+main() {
+  local sub=${1:-help}; (( $# )) && shift
+  case $sub in
+    profile|help|-h|--help|version|--version) ;;
+    *) require_macos ;;
+  esac
+  case $sub in
+    new)          cmd_new "$@" ;;
+    open|o)       cmd_open "$@" ;;
+    shell|sh)     cmd_shell "$@" ;;
+    run)          cmd_run "$@" ;;
+    close|c)      cmd_close "$@" ;;
+    list|ls)      cmd_list ;;
+    profile)      cmd_profile "$@" ;;
+    doctor)       cmd_doctor ;;
+    version|--version) print airlock $AIRLOCK_VERSION ;;
+    help|-h|--help) usage ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"
