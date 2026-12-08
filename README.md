@@ -7,8 +7,6 @@
 ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝╚══════╝ ╚═════╝  ╚═════╝╚═╝  ╚═╝
 ```
 
-# airlock
-
 One encrypted, sandboxed workspace per client on macOS.
 
 `airlock open acme` mounts the client's encrypted volume, opens a terminal in it and locks that terminal (and everything started from it, Claude Code included) into the client's folder: other clients, `~/.ssh`, `~/.aws`, your Documents and every other folder in your home are unreadable. Each client gets its own Claude Code login and config, git identity, shell history, caches and secrets.
