@@ -15,7 +15,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.3.0
+AIRLOCK_VERSION=0.3.1
 
 # ---------- config ----------------------------------------------------------
 
@@ -292,6 +292,7 @@ sandbox_exec() {   # name cmd...
     HOME=$a/home
     AIRLOCK_REAL_HOME=$HOME
     CLAUDE_CONFIG_DIR=$a/claude
+    DISABLE_AUTOUPDATER=1
     GIT_CONFIG_GLOBAL=$a/gitconfig
     ZDOTDIR=$a/zsh
     HISTFILE=$a/zsh_history

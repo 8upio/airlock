@@ -87,7 +87,7 @@ Toolchains in your real home (nvm, fnm, rustup, oh-my-zsh, ...) are read-only in
 - **The login keychain file is readable and writable inside the sandbox** (`~/Library/Keychains`), because the Security framework opens it in-process and Claude Code stores its login there. The file is encrypted; reading items still needs securityd and its ACL prompts. Per-client API keys via `secrets.env` avoid the keychain entirely.
 - **Keychain and other Mach services stay reachable.** A process in the sandbox can ask `securityd` for Keychain items; macOS shows an access prompt for items it has no ACL for. 1Password is not reachable from inside (its socket lives under `~`).
 - **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
-- **Toolchains in your real home are read-only.** Claude's auto-updater, `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.
+- **Toolchains in your real home are read-only.** Claude's auto-updater is switched off inside (`DISABLE_AUTOUPDATER=1`); run `claude update` outside. `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.
 - `sandbox-exec` is marked deprecated by Apple but is what Claude Code, Chrome and others build on.
 - The volume password is passed to `security`/`op` on the command line once during `airlock new`.
 
