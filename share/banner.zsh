@@ -22,6 +22,9 @@
   print
   for i in {1..6}; do print -r -- "  "$'\e[38;5;'${grad[i]}'m'"${logo[i]}$rst"; done
   print -r -- "  ${c_dim}sealed workspace${rst}  ${bold}${c_or}${AIRLOCK}${rst}  ${c_dim}${root}${rst}"
+  local upd=
+  [[ -r $a/zsh/status ]] && upd=$(sed -n 's/^update=//p' $a/zsh/status)
+  [[ -n $upd ]] && print -r -- "  ${c_warn}update available: ${upd}${rst}  ${c_dim}run: airlock update${rst}"
   print
 
   _airlock_row() { printf "  ${c_dim}%-9s${rst} %s\n" "$1" "$2" }
@@ -38,6 +41,18 @@
     sh=$(sed -n 's/^shared=//p' $a/zsh/status)
     [[ -n $iso ]] && _airlock_row isolated "${c_ok}${iso}${rst}"
     [[ -n $sh ]]  && _airlock_row shared "${c_warn}${sh}${rst}"
+  fi
+
+  # ---- time today ----
+  if [[ ${AIRLOCK_TIME:-1} != 0 ]]; then
+    zmodload zsh/datetime
+    local today midnight hb mins
+    strftime -s today '%Y-%m-%d' $EPOCHSECONDS
+    strftime -r -s midnight '%Y-%m-%d' $today
+    hb=$a/time/heartbeats-${today[1,7]}.log
+    mins=0
+    [[ -r $hb ]] && mins=$(awk -v d=$midnight '$1>=d { m=int($1/60); if (!s[m]++) c++ } END { print c+0 }' $hb)
+    _airlock_row today "$(printf '%d:%02d h' $(( mins / 60 )) $(( mins % 60 ))) ${c_dim}(airlock time $AIRLOCK)${rst}"
   fi
 
   # ---- ssh ----

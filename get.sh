@@ -59,8 +59,11 @@ mv "${src[1]}" "$prefix/$version"
 ln -sfn "$prefix/$version" "$prefix/current"
 ln -sf "$prefix/current/bin/airlock" "$bindir/airlock"
 [[ -e $HOME/.config/airlock/config ]] || cp "$prefix/current/config.example" "$HOME/.config/airlock/config"
+mkdir -p "$HOME/.local/share/zsh/site-functions"
+ln -sf "$prefix/current/share/completions/_airlock" "$HOME/.local/share/zsh/site-functions/_airlock"
 
 say "installed $version -> $bindir/airlock"
 [[ :$PATH: == *:$bindir:* ]] || say "add $bindir to your PATH, e.g.: print 'path=($bindir \$path)' >> ~/.zshrc"
 say "Raycast commands: $prefix/current/raycast"
+say 'tab completion: add  fpath=(~/.local/share/zsh/site-functions $fpath)  before compinit in ~/.zshrc'
 say "next: airlock doctor && airlock new <client>"
