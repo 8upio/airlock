@@ -88,21 +88,32 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 
 ## Volume passwords and recovery
 
-Each volume has a random password nobody types. Where it lives is set by `AIRLOCK_SECRETS`:
+Each volume has a random password nobody types. `AIRLOCK_SECRETS` lists where it is stored, one or more of:
 
-| Value | Stored in | Survives losing the Mac's keychain |
+| Store | What | Needs |
 |---|---|---|
-| `keychain` (default) | macOS login keychain | no |
-| `op` | 1Password (vault `Airlock`) | yes |
-| `both` (recommended) | keychain and 1Password; reads the keychain first, falls back to 1Password | yes |
+| `keychain` (default) | macOS login keychain of this Mac | nothing |
+| `bw` | Bitwarden, item `airlock-<client>` | `bw` CLI, unlocked: `export BW_SESSION=$(bw unlock --raw)` |
+| `op` | 1Password, vault `Airlock`, item `airlock-<client>` | `op` CLI |
+
+Example: `AIRLOCK_SECRETS="keychain bw"`. New passwords go to every listed store; opening a volume reads the keychain first and falls back to the others.
+
+A keychain alone does not survive losing the Mac or its keychain, and without the password nobody can open the volume. Two ways to have a copy elsewhere, combinable:
 
 ```
-airlock secret --all backup      # copy every volume password into 1Password
-airlock secret acme show         # print it (asks first), e.g. for a printed recovery sheet
-airlock secret acme restore      # put it back into a new keychain, from 1Password or typed in
+# 1. Recovery file, no password manager needed: all volume passwords,
+#    encrypted with a passphrase you choose (AES-256, PBKDF2 600k rounds)
+airlock secret export ~/Library/Mobile\ Documents/airlock-recovery.enc
+airlock secret import airlock-recovery.enc        # on a new Mac / after losing the keychain
+
+# 2. Password manager
+airlock secret --all backup bw                     # or: backup op
+airlock secret --all restore                       # back into the keychain
+
+airlock secret acme show                           # print one (asks first)
 ```
 
-`airlock new` warns when a password exists only in the keychain, and `airlock doctor` fails until every workspace has a backup. Without the password the volume cannot be opened, by anyone. Back up the `.sparsebundle` files themselves too (Time Machine is fine: they stay encrypted).
+`airlock new` warns while a new workspace has no copy outside the keychain, and `airlock doctor` fails until every workspace has one. Re-run `airlock secret export` after adding clients. Back up the `.sparsebundle` files too (Time Machine is fine: they stay encrypted).
 
 ## Update
 
