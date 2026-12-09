@@ -113,7 +113,7 @@ airlock secret --all restore                       # back into the keychain
 airlock secret acme show                           # print one (asks first)
 ```
 
-1Password with a service account: create a vault (e.g. `Airlock`) yourself, then a dedicated service account for it (`op service-account create airlock --vault "Airlock:read_items,write_items"`; service accounts cannot be given more vaults later). Keep its token in the keychain and load it only in the airlock config: `export OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s airlock-op-token -w)`. airlock never passes `OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*`, `OP_CONNECT_*` or `BW_SESSION` into a workspace shell.
+1Password with a service account: create a vault (e.g. `Airlock`) yourself, then a dedicated service account for it (`op service-account create airlock --vault "Airlock:read_items,write_items"`; service accounts cannot be given more vaults later). Keep its token in the keychain and load it only in the airlock config: `export OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -s airlock-op-token -w)`. airlock never passes your own `OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*`, `OP_CONNECT_*` or `BW_SESSION` into a workspace shell. A client-scoped token set on purpose in that client's `.airlock/secrets.env` (e.g. `OP_SERVICE_ACCOUNT_TOKEN=op://Private/acme-sa/credential`) does get through.
 
 `airlock new` warns while a new workspace has no copy outside the keychain, and `airlock doctor` fails until every workspace has one. Re-run `airlock secret export` after adding clients. Back up the `.sparsebundle` files too (Time Machine is fine: they stay encrypted).
 
