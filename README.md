@@ -172,6 +172,8 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock env` | workspace, isolated/shared tools, names of loaded secrets |
 | `airlock banner` | show the start banner again |
 
+Paths: `~` is the client's own `$HOME` (`.airlock/home`, where tool configs live); `~ws` is the workspace root and `~repos` its `repos/` folder, also reachable as `~/repos`.
+
 Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `update`, …) say so and do nothing.
 
 ## Start banner
