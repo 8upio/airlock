@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.7.0
+AIRLOCK_VERSION=0.7.1
 
 # ---------- config ----------------------------------------------------------
 
