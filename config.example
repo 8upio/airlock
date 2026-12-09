@@ -3,7 +3,7 @@
 # AIRLOCK_VAULTS=$HOME/Airlock        # encrypted .sparsebundle files
 # AIRLOCK_MOUNTS=$HOME/clients        # mount points
 # AIRLOCK_SIZE=50g                    # max size of new volumes (sparse, grows on demand)
-# AIRLOCK_SECRETS=keychain            # keychain | op
+# AIRLOCK_SECRETS=both                # keychain | op | both (both = keychain + 1Password backup, recommended)
 # AIRLOCK_OP_VAULT=Airlock            # 1Password vault for volume passwords
 # AIRLOCK_TERMINAL=terminal           # terminal | iterm | ghostty
 # AIRLOCK_SHELL=/bin/zsh

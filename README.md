@@ -86,6 +86,24 @@ Your normal `~/.zshrc` is loaded inside airlock. A few things need care:
 - fnm: use `eval "$(fnm env --use-on-cd --shell zsh)"`; without `--shell` fnm cannot detect the shell inside the sandbox.
 - Anything else that fails with `operation not permitted` goes into `AIRLOCK_ALLOW_READ` (all clients) or `.airlock/allow-read` (one client).
 
+## Volume passwords and recovery
+
+Each volume has a random password nobody types. Where it lives is set by `AIRLOCK_SECRETS`:
+
+| Value | Stored in | Survives losing the Mac's keychain |
+|---|---|---|
+| `keychain` (default) | macOS login keychain | no |
+| `op` | 1Password (vault `Airlock`) | yes |
+| `both` (recommended) | keychain and 1Password; reads the keychain first, falls back to 1Password | yes |
+
+```
+airlock secret --all backup      # copy every volume password into 1Password
+airlock secret acme show         # print it (asks first), e.g. for a printed recovery sheet
+airlock secret acme restore      # put it back into a new keychain, from 1Password or typed in
+```
+
+`airlock new` warns when a password exists only in the keychain, and `airlock doctor` fails until every workspace has a backup. Without the password the volume cannot be opened, by anyone. Back up the `.sparsebundle` files themselves too (Time Machine is fine: they stay encrypted).
+
 ## Update
 
 `airlock update` installs the latest release (or `airlock update v0.6.0` a specific one); in a git checkout it runs `git pull`. Once a day airlock checks in the background whether a newer release exists and the start banner says so. `AIRLOCK_UPDATE_CHECK=0` turns the check off.
