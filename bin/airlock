@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.6.5
+AIRLOCK_VERSION=0.7.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -457,12 +457,14 @@ if [[ $AIRLOCK_TIME != 0 ]]; then
   }
   _airlock_heartbeat $$ &>/dev/null &!
 fi
+[[ -r $AIRLOCK_ROOT/.airlock/zsh/workspace.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/workspace.zsh
 [[ $AIRLOCK_BANNER != 0 && -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh
 ZSHRC
   } >"$a/zsh/.zshrc"
 
   # banner + status snapshot (the sandbox cannot read the airlock repo or registry)
   cp -f "${AIRLOCK_SELF:h:h}/share/banner.zsh" "$a/zsh/banner.zsh" 2>/dev/null || true
+  cp -f "${AIRLOCK_SELF:h:h}/share/workspace.zsh" "$a/zsh/workspace.zsh" 2>/dev/null || true
   local -a iso=() shr=()
   for t in $TOOL_NAMES; do
     case "${TOOL_KIND[$t]}:$(tool_mode $t)" in
@@ -973,15 +975,33 @@ cmd_time() {
     done <"$f"
   done
 
+  # notes written with `airlock note` inside the workspace
+  local -A notes
+  local txt nday
+  for f in "$dir"/notes-*.log(N); do
+    [[ -n $month && ${f:t} != notes-$month.log ]] && continue
+    while IFS=$'\t' read -r e txt; do
+      [[ $e == <-> ]] || continue
+      strftime -s nday '%Y-%m-%d' $e
+      [[ -n $from && $nday < $from ]] && continue
+      [[ -n $to && $nday > $to ]] && continue
+      notes[$nday]+="${notes[$nday]:+; }$txt"
+      (( ${+perday[$nday]} )) || perday[$nday]=0
+    done <"$f"
+  done
+
   local total=0 mins shown
-  [[ -n $csv ]] && print -r -- "date,client,minutes,hours"
+  [[ -n $csv ]] && print -r -- "date,client,minutes,hours,notes"
   for day in ${(ko)perday}; do
     mins=${perday[$day]}
     if (( round > 0 )); then mins=$(( (mins + round - 1) / round * round )); fi
     total=$(( total + mins ))
     shown=$(printf '%.2f' $(( mins / 60.0 )))
-    if [[ -n $csv ]]; then print -r -- "$day,$n,$mins,$shown"
-    else printf '%s  %6s h\n' $day $shown; fi
+    if [[ -n $csv ]]; then print -r -- "$day,$n,$mins,$shown,\"${${notes[$day]:-}//\"/\"\"}\""
+    else
+      printf '%s  %6s h\n' $day $shown
+      [[ -n ${notes[$day]:-} ]] && print -r -- "            ${notes[$day]}"
+    fi
   done
   if [[ -z $csv ]]; then
     (( ${#perday} )) || { info "no time recorded for $n in this period"; return 0 }
