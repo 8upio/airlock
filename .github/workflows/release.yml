@@ -48,7 +48,7 @@ jobs:
           v=${{ steps.v.outputs.version }}
           d=dist/airlock-$v
           mkdir -p "$d"
-          cp -R bin share raycast README.md config.example install.sh "$d/"
+          cp -R bin share raycast README.md LICENSE NOTICE config.example install.sh "$d/"
           echo "v$v" > "$d/VERSION"
           chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh
           tar -C dist -czf dist/airlock.tar.gz "airlock-$v"

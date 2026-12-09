@@ -189,3 +189,7 @@ Toolchains in your real home (nvm, fnm, rustup, oh-my-zsh, ...) are read-only in
 - optional isolated `$HOME` per client
 - network allowlist per client (proxy)
 - `airlock new --from template`
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). Copyright 2026 8up Ventures GmbH. The name airlock and its logo are not covered by the license.
