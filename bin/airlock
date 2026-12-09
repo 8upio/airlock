@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.7.2
+AIRLOCK_VERSION=0.7.3
 
 # ---------- config ----------------------------------------------------------
 
@@ -381,10 +381,10 @@ apply_tools() {   # client
       # never create anything through a symlinked parent (it would land in the real home)
       [[ -d ${dst:h} && ${dst:h:A} != $h && ${dst:h:A} != $h/* ]] && continue
       if [[ $mode == isolated ]]; then
-        if [[ -L $dst && ${dst:A} == ${src:A} ]]; then rm -f "$dst"; fi
+        if [[ -L $dst && $(readlink "$dst") == $src ]]; then rm -f "$dst"; fi
         if [[ ! -e $dst && ! -L $dst && -e $bak ]]; then mv "$bak" "$dst"; fi
       else
-        [[ -L $dst && ${dst:A} == ${src:A} ]] && continue
+        [[ -L $dst && $(readlink "$dst") == $src ]] && continue
         [[ -e $src || $mode == shared ]] || continue
         if [[ -e $dst || -L $dst ]]; then
           [[ -e $bak ]] && { warn "$t: $dst and $bak both exist, leaving $rel alone"; continue }
@@ -733,6 +733,8 @@ set_mode() {   # client mode tool...
     else WS_MODE[$t]=$mode; fi
     [[ $mode == shared* && ${TOOL_KIND[$t]} == token ]] && \
       warn "$t holds credentials; '$n' now uses your own $t login and config"
+    [[ $mode == shared* && ${TOOL_KIND[$t]} == browser ]] && \
+      warn "$t: code in '$n' (Claude in Chrome) can now drive your real browser, with every site you are logged in to"
     info "$t -> $(tool_mode $t) in $n"
   done
   save_ws $n
