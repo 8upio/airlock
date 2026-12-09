@@ -154,6 +154,25 @@ fpath=(~/.local/share/zsh/site-functions $fpath)
 
 Completes subcommands, client names, tool names and modes.
 
+## Inside a workspace
+
+In an airlock shell, `airlock` (short: `al`) works on the current workspace:
+
+| Command | What it does |
+|---|---|
+| `airlock pull` / `fetch` | `git pull --ff-only` / `git fetch --all --prune` in every repo under `repos/`, in parallel; repos without upstream are skipped |
+| `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
+| `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
+| `airlock clone <url> [dir]` | clone into `repos/` and cd there |
+| `airlock cd [repo]` | jump to a repo (tab completion) or the workspace root |
+| `airlock note <text>` | log what you did; shows up per day in `airlock time` and its CSV |
+| `airlock time` | hours today, this week, this month, and today's notes |
+| `airlock key` | show and copy the workspace's SSH public key |
+| `airlock env` | workspace, isolated/shared tools, names of loaded secrets |
+| `airlock banner` | show the start banner again |
+
+Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `update`, …) say so and do nothing.
+
 ## Start banner
 
 Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
