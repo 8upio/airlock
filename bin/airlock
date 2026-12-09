@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.6.3
+AIRLOCK_VERSION=0.6.4
 
 # ---------- config ----------------------------------------------------------
 
@@ -593,7 +593,13 @@ sandbox_exec() {   # name cmd...
     [[ -n $fnm_dir ]] && env+=(FNM_DIR=$fnm_dir)
   fi
 
-  local -a cmd=(env $env /usr/bin/sandbox-exec -f "$profile" "$@")
+  # Never hand password-manager sessions into a client workspace: they would
+  # unlock every volume password (and everything else in those vaults).
+  local -a unset_vars=(-u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_TOKEN -u OP_CONNECT_HOST -u BW_SESSION -u BW_CLIENTSECRET -u BW_CLIENTID)
+  local v
+  for v in ${(k)parameters[(I)OP_SESSION_*]}; do unset_vars+=(-u $v); done
+
+  local -a cmd=(env $unset_vars $env /usr/bin/sandbox-exec -f "$profile" "$@")
 
   # Resolve secrets outside the sandbox: the sandboxed process never talks to 1Password.
   if [[ -r $a/secrets.env ]] && grep -qvE '^[[:space:]]*(#|$)' "$a/secrets.env"; then
