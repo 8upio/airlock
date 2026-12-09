@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.7.1
+AIRLOCK_VERSION=0.7.2
 
 # ---------- config ----------------------------------------------------------
 
@@ -426,6 +426,9 @@ ensure_layout() {
   load_ws $name
   apply_tools $name
 
+  # from the client $HOME (where `cd` goes) one step to the repos
+  [[ -e $a/home/repos || -L $a/home/repos ]] || ln -s ../../repos "$a/home/repos"
+
   # zsh: shared -> your real rc files, isolated -> rc files in the client $HOME
   local rc='$AIRLOCK_REAL_HOME'
   [[ $(tool_mode zsh) == isolated ]] && rc='$HOME'
@@ -441,6 +444,7 @@ path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
 [[ $AIRLOCK_SSH == isolated ]] && unset SSH_AUTH_SOCK
 [[ -r $AIRLOCK_ROOT/.airlock/zshrc.local ]] && source $AIRLOCK_ROOT/.airlock/zshrc.local
 PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
+hash -d ws=$AIRLOCK_ROOT repos=$AIRLOCK_ROOT/repos
 cd -q $AIRLOCK_ROOT 2>/dev/null
 if [[ $AIRLOCK_TIME != 0 ]]; then
   zmodload zsh/datetime
