@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.6.2
+AIRLOCK_VERSION=0.6.3
 
 # ---------- config ----------------------------------------------------------
 
@@ -88,17 +88,28 @@ kc_store() { security add-generic-password -U -s airlock -a "$1" -l "airlock: $1
 kc_read()  { security find-generic-password -s airlock -a "$1" -w 2>/dev/null }
 
 # 1Password
-op_ready() {
-  command -v op >/dev/null || return 1
-  op vault get "$AIRLOCK_OP_VAULT" &>/dev/null || op vault create "$AIRLOCK_OP_VAULT" &>/dev/null
+op_ready() {   # quiet check: op works and the vault exists
+  command -v op >/dev/null && op vault get "$AIRLOCK_OP_VAULT" &>/dev/null
+}
+op_need() {    # loud check with the actual reason
+  command -v op >/dev/null || die "1Password CLI (op) not found"
+  local err
+  err=$(op whoami 2>&1 >/dev/null) || die "1Password CLI is not signed in: ${err:-unknown error}
+  With the 1Password app: Settings > Developer > Integrate with 1Password CLI, then try again.
+  Without it: eval \$(op signin)"
+  op vault get "$AIRLOCK_OP_VAULT" &>/dev/null && return 0
+  info "1Password vault '$AIRLOCK_OP_VAULT' not found, creating it"
+  err=$(op vault create "$AIRLOCK_OP_VAULT" 2>&1 >/dev/null) || die "could not create the 1Password vault '$AIRLOCK_OP_VAULT': $err
+  Use an existing vault instead: AIRLOCK_OP_VAULT=\"Private\" in ~/.config/airlock/config (see: op vault list)"
 }
 op_store() {
-  op_ready || die "1Password CLI not available or not signed in (op signin)"
+  op_need
+  local err
   if op item get "airlock-$1" --vault "$AIRLOCK_OP_VAULT" &>/dev/null; then
-    op item edit "airlock-$1" --vault "$AIRLOCK_OP_VAULT" "password=$2" >/dev/null
+    err=$(op item edit "airlock-$1" --vault "$AIRLOCK_OP_VAULT" "password=$2" 2>&1 >/dev/null) || die "1Password: could not update airlock-$1: $err"
   else
-    op item create --vault "$AIRLOCK_OP_VAULT" --category password --title "airlock-$1" \
-      "password=$2" "notesPlain=Volume password for the airlock workspace $1" >/dev/null
+    err=$(op item create --vault "$AIRLOCK_OP_VAULT" --category password --title "airlock-$1" \
+      "password=$2" "notesPlain=Volume password for the airlock workspace $1" 2>&1 >/dev/null) || die "1Password: could not create airlock-$1: $err"
   fi
 }
 op_read() { command -v op >/dev/null && op read "op://$AIRLOCK_OP_VAULT/airlock-$1/password" 2>/dev/null }
