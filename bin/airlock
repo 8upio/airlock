@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.6.4
+AIRLOCK_VERSION=0.6.5
 
 # ---------- config ----------------------------------------------------------
 
@@ -599,7 +599,7 @@ sandbox_exec() {   # name cmd...
   local v
   for v in ${(k)parameters[(I)OP_SESSION_*]}; do unset_vars+=(-u $v); done
 
-  local -a cmd=(env $unset_vars $env /usr/bin/sandbox-exec -f "$profile" "$@")
+  local -a cmd=(env $env /usr/bin/sandbox-exec -f "$profile" "$@")
 
   # Resolve secrets outside the sandbox: the sandboxed process never talks to 1Password.
   if [[ -r $a/secrets.env ]] && grep -qvE '^[[:space:]]*(#|$)' "$a/secrets.env"; then
@@ -610,6 +610,10 @@ sandbox_exec() {   # name cmd...
       cmd=(env ${(f)"$(grep -vE '^[[:space:]]*(#|$)' "$a/secrets.env")"} $cmd)
     fi
   fi
+
+  # Scrub inherited sessions first, outermost: what secrets.env sets on purpose
+  # (e.g. a client-scoped OP_SERVICE_ACCOUNT_TOKEN) still reaches the shell.
+  cmd=(env $unset_vars $cmd)
 
   cd "$root"
   exec $cmd
