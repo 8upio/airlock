@@ -82,6 +82,54 @@ _al_time() {
   print "\n  full report: airlock time $AIRLOCK   (in a normal terminal)"
 }
 
+_al_clone() {
+  local usage="usage: airlock clone <url | owner/repo> [dir]
+       airlock clone --org <owner> [--match <text>] [--limit N]   clone every missing repo of an org (gh)"
+  [[ -n ${1:-} ]] || { print -r -- $usage; return 1 }
+  if [[ $1 == --org ]]; then
+    local org=${2:-} match= limit=200; shift 2 2>/dev/null
+    [[ -n $org ]] || { print -r -- $usage; return 1 }
+    while (( $# )); do
+      case $1 in --match) match=$2; shift ;; --limit) limit=$2; shift ;; *) print -r -- $usage; return 1 ;; esac
+      shift
+    done
+    command -v gh >/dev/null || { print "gh not found"; return 1 }
+    local -a all=(${(f)"$(gh repo list $org --limit $limit --no-archived --json nameWithOwner --jq '.[].nameWithOwner' 2>&1)"}) || true
+    if [[ ${all[1]:-} != */* ]]; then print -r -- "gh repo list $org failed: ${all[*]}"; print "logged in for this host? gh auth status  (GHE: set GH_HOST in secrets.env)"; return 1; fi
+    [[ -n $match ]] && all=(${(M)all:#*${match}*})
+    local -a todo=() ; local r
+    for r in $all; do [[ -d $AIRLOCK_ROOT/repos/${r:t} ]] || todo+=($r); done
+    print "$org: ${#all} repos, ${#todo} to clone"
+    (( ${#todo} )) || return 0
+    local tmp=$(mktemp -d) i=0
+    for r in $todo; do
+      (( ++i ))
+      ( if out=$(gh repo clone $r "$AIRLOCK_ROOT/repos/${r:t}" -- --quiet 2>&1); then print -r -- "0"$'\t'"${r:t}" >$tmp/$i
+        else print -r -- "1"$'\t'"${r:t}"$'\t'"${${out//$'\n'/ }[1,90]}" >$tmp/$i; fi ) &
+      (( i % 4 == 0 )) && wait
+    done
+    wait
+    local f line
+    for f in $tmp/*(N); do
+      line=$(<$f)
+      if [[ ${line%%$'\t'*} == 0 ]]; then printf '  \e[38;5;71m✓\e[0m %s\n' ${${line#*$'\t'}%%$'\t'*}
+      else printf '  \e[38;5;167m✗\e[0m %s  %s\n' ${${line#*$'\t'}%%$'\t'*} ${line##*$'\t'}; fi
+    done
+    rm -rf $tmp
+    return 0
+  fi
+  local src=$1 dir
+  if [[ $src =~ '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' ]]; then
+    dir=${2:-${src:t}}
+    command -v gh >/dev/null || { print "owner/repo needs gh; or pass a full git URL"; return 1 }
+    gh repo clone $src "$AIRLOCK_ROOT/repos/$dir" || return 1
+  else
+    dir=${2:-${${src:t}%.git}}
+    git clone "$src" "$AIRLOCK_ROOT/repos/$dir" || return 1
+  fi
+  cd "$AIRLOCK_ROOT/repos/$dir"
+}
+
 airlock() {
   local sub=${1:-help}; (( $# )) && shift
   case $sub in
@@ -95,10 +143,7 @@ airlock() {
         print -P "%F{208}── $(_al_name $r)%f"
         ( cd $r && eval "$*" )
       done ;;
-    clone)
-      [[ -n ${1:-} ]] || { print "usage: airlock clone <git-url> [dir]"; return 1 }
-      local dir=${2:-${${1:t}%.git}}
-      git clone "$1" "$AIRLOCK_ROOT/repos/$dir" && cd "$AIRLOCK_ROOT/repos/$dir" ;;
+    clone) _al_clone "$@" ;;
     cd)
       if [[ -z ${1:-} ]]; then cd $AIRLOCK_ROOT; return; fi
       local -a hit=(${(M)${(f)"$(_al_repos)"}:#*$1*})
@@ -138,7 +183,8 @@ airlock commands in this workspace:
   fetch             git fetch --all --prune in every repo
   status            branch, changes, ahead/behind, last commit per repo
   each <cmd…>       run a command in every repo
-  clone <url> [dir] clone into repos/ and cd there
+  clone <url|owner/repo> [dir]   clone into repos/ and cd there
+  clone --org <owner> [--match x] clone every missing repo of an org (gh)
   cd [repo]         jump to a repo (or the workspace root)
   note <text>       log what you did (shows up in the time report)
   time              hours today / this week / this month, today's notes

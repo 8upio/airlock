@@ -163,7 +163,8 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock pull` / `fetch` | `git pull --ff-only` / `git fetch --all --prune` in every repo under `repos/`, in parallel; repos without upstream are skipped |
 | `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
 | `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
-| `airlock clone <url> [dir]` | clone into `repos/` and cd there |
+| `airlock clone <url \| owner/repo> [dir]` | clone into `repos/` and cd there; `owner/repo` goes through `gh` with the workspace's login (GHE: set `GH_HOST` in `secrets.env`) |
+| `airlock clone --org <owner> [--match x]` | clone every repo of an org that is not in `repos/` yet, 4 at a time, archived repos skipped |
 | `airlock cd [repo]` | jump to a repo (tab completion) or the workspace root |
 | `airlock note <text>` | log what you did; shows up per day in `airlock time` and its CSV |
 | `airlock time` | hours today, this week, this month, and today's notes |
