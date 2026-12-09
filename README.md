@@ -199,6 +199,16 @@ airlock tools acme aws default     # back to the default
 - Changes apply on the next `airlock open` / `airlock shell`.
 - Special tools: `claude` isolated sets `CLAUDE_CONFIG_DIR` to the workspace; `ssh` isolated means per-client key, no agent; `claude-bin` shared lets Claude update itself (share `localbin` too, the updater rewrites `~/.local/bin/claude`); `zsh` isolated means the shell reads rc files from the client `$HOME` only.
 
+## Claude in Chrome
+
+Claude Code finds the Chrome extension through files in your real home (`~/Library/Application Support/Google/Chrome/…`), which a workspace does not see, so `/chrome` reports "Extension: Not detected". Turn it on per client:
+
+```
+airlock share fasttrack --ro chrome
+```
+
+This mirrors only the native-messaging registration, the extension's folder and Chrome's `Local State`, read-only, not your profile, cookies or history. But Claude in Chrome then drives your real Chrome, logged in to whatever you are logged in to, other clients included. A Chrome profile per client is on the roadmap.
+
 ## Per-client logins
 
 Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Two exceptions store tokens in the shared macOS keychain by default and need a flag:
