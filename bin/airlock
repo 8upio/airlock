@@ -269,7 +269,16 @@ do_mount() {
 do_unmount() {
   local name=$1 force=${2:-}
   is_mounted $name || return 0
-  hdiutil detach -quiet ${force:+-force} "$(mount_of $name)" || die "unmount failed for $name (open files? try: airlock close -f $name)"
+  # Spotlight or a process that is just exiting can keep a volume busy for a moment
+  local try busy=
+  for try in 1 2 3 4 5; do
+    hdiutil detach -quiet ${force:+-force} "$(mount_of $name)" 2>/dev/null && { busy=; break }
+    busy=1; sleep 1
+  done
+  if [[ -n $busy ]]; then
+    local who=$(lsof 2>/dev/null | grep -F -- "$(mount_of $name)" | awk '{print $1" (pid "$2")"}' | sort -u | head -5 | tr '\n' ' ')
+    die "unmount failed for $name. Still using it: ${who:-unknown}. Close those, or: airlock close -f $name"
+  fi
   rmdir "$(mount_of $name)" 2>/dev/null || true
   info "closed $name"
 }
@@ -280,6 +289,7 @@ scaffold() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock
   mkdir -p "$a/claude" "$root/repos"
+  : >"$root/.metadata_never_index"   # keep Spotlight out of client data (and from holding the volume)
 
   cat >"$a/gitconfig" <<EOF
 # Global git config for client '$name' (GIT_CONFIG_GLOBAL points here).
