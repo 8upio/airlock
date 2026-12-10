@@ -115,8 +115,9 @@ out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 
 [[ $out == *reached* ]] && xfail "F6: unrestricted network access (step 4)" || ok "F6: no direct network access"
 
 print "== shell and commands"
-out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; print SHELL_OK' </dev/null 2>&1)
+out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
 [[ $out == *SHELL_OK* && $out == *"airlock commands"* ]] && ok "interactive shell loads the workspace commands" || bad "interactive shell loads the workspace commands (${${out//$'\n'/ }[1,200]})"
+ls $ra/.airlock/time/heartbeats-*.log >/dev/null 2>&1 && ok "time tracking heartbeat is written" || bad "time tracking heartbeat is written"
 zsh $A tools ci-a >/dev/null 2>&1 && ok "airlock tools" || bad "airlock tools"
 zsh $A share ci-a clipboard >/dev/null 2>&1 && zsh $A profile ci-a | grep -q pasteboard && bad "share clipboard removes the deny" || ok "share clipboard removes the deny"
 zsh $A isolate ci-a clipboard >/dev/null 2>&1
@@ -134,8 +135,7 @@ if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret e
 else bad "secret export"; fi
 rm -f $rec
 
-dbg=$(lsof 2>/dev/null | grep -F clients-ci | awk '{print $1"/"$2"/"$4"/"$5":"$NF}' | head -6 | tr '\n' ' '; for p in $(lsof 2>/dev/null | grep -F clients-ci | awk '{print $2}' | sort -u | head -3); do ps -o pid=,ppid=,args= -p $p | cut -c1-120; done | tr '\n' ';')
-out="$(zsh $A close -a 2>&1) DBG: $dbg"; left=$(zsh $A list | grep '●')
+out=$(zsh $A close -a 2>&1); left=$(zsh $A list | grep '●')
 [[ -z $left ]] && ok "close --all unmounts everything (no force)" || bad "close --all unmounts everything (no force): ${${out//$'\n'/ }[1,900]} | still mounted: ${left//$'\n'/ }"
 
 print "\n$pass passed, $failed failed, $known known gaps"

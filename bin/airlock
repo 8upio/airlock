@@ -469,20 +469,22 @@ PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
 hash -d ws=$AIRLOCK_ROOT repos=$AIRLOCK_ROOT/repos
 cd -q $AIRLOCK_ROOT 2>/dev/null
 if [[ $AIRLOCK_TIME != 0 ]]; then
-  zmodload zsh/datetime
-  _airlock_heartbeat() {
-    local d=$AIRLOCK_ROOT/.airlock/time ns
-    mkdir -p $d 2>/dev/null
-    cd -q /    # do not keep the volume busy after the shell is gone
-    while kill -0 $1 2>/dev/null; do
-      ns=$(ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/HIDIdleTime/ {print $NF; exit}')
-      if (( ${ns:-0} / 1000000000 < ${AIRLOCK_IDLE_MIN:-5} * 60 )); then
-        print -r -- $EPOCHSECONDS >>$d/heartbeats-${(%):-%D{%Y-%m}}.log 2>/dev/null || break
-      fi
-      sleep 60
-    done
-  }
-  _airlock_heartbeat $$ &>/dev/null &!
+  # A separate process started from a string: it must not inherit this rc
+  # file's descriptor or a cwd on the volume, or the volume stays busy.
+  /bin/zsh -fc "$(<<'HEARTBEAT'
+zmodload zsh/datetime
+cd /
+d=$AIRLOCK_ROOT/.airlock/time
+mkdir -p $d 2>/dev/null
+while kill -0 $1 2>/dev/null; do
+  ns=$(ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/HIDIdleTime/ {print $NF; exit}')
+  if (( ${ns:-0} / 1000000000 < ${AIRLOCK_IDLE_MIN:-5} * 60 )); then
+    print -r -- $EPOCHSECONDS >>$d/heartbeats-${(%):-%D{%Y-%m}}.log 2>/dev/null || break
+  fi
+  sleep 60
+done
+HEARTBEAT
+)" airlock-heartbeat $$ &>/dev/null </dev/null &!
 fi
 [[ -r $AIRLOCK_ROOT/.airlock/zsh/workspace.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/workspace.zsh
 [[ $AIRLOCK_BANNER != 0 && -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh
