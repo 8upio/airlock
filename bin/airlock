@@ -273,7 +273,9 @@ do_unmount() {
   local try busy=
   for try in 1 2 3 4 5; do
     hdiutil detach -quiet ${force:+-force} "$(mount_of $name)" 2>/dev/null && { busy=; break }
-    busy=1; sleep 1
+    sleep 1
+    is_mounted $name || { busy=; break }   # detach can report an error and still finish
+    busy=1
   done
   if [[ -n $busy ]]; then
     local who=$(lsof 2>/dev/null | grep -F -- "$(mount_of $name)" | awk '{print $1" (pid "$2")"}' | sort -u | head -5 | tr '\n' ' ')
@@ -777,7 +779,9 @@ cmd_close() {
   [[ ${1:-} == -f ]] && { force=1; shift }
   if [[ ${1:-} == -a || ${1:-} == --all ]]; then
     local b
-    for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do do_unmount ${${b:t}%.sparsebundle} $force; done
+    local rc=0
+    for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do ( do_unmount ${${b:t}%.sparsebundle} $force ) || rc=1; done
+    return $rc
   else
     local n=${1:-}; valid_name $n; do_unmount $n $force
   fi
