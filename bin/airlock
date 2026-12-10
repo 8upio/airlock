@@ -463,6 +463,7 @@ if [[ $AIRLOCK_TIME != 0 ]]; then
   _airlock_heartbeat() {
     local d=$AIRLOCK_ROOT/.airlock/time ns
     mkdir -p $d 2>/dev/null
+    cd -q /    # do not keep the volume busy after the shell is gone
     while kill -0 $1 2>/dev/null; do
       ns=$(ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/HIDIdleTime/ {print $NF; exit}')
       if (( ${ns:-0} / 1000000000 < ${AIRLOCK_IDLE_MIN:-5} * 60 )); then

@@ -134,7 +134,8 @@ if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret e
 else bad "secret export"; fi
 rm -f $rec
 
-zsh $A close -a >/dev/null 2>&1; [[ -z "$(zsh $A list | grep '●')" ]] && ok "close --all unmounts everything" || bad "close --all unmounts everything"
+out=$(zsh $A close -a 2>&1); left=$(zsh $A list | grep '●')
+[[ -z $left ]] && ok "close --all unmounts everything (no force)" || bad "close --all unmounts everything (no force): ${${out//$'\n'/ }[1,200]} | still mounted: ${left//$'\n'/ } | $(lsof +D $AIRLOCK_MOUNTS 2>/dev/null | awk 'NR>1{print $1\":\"$NF}' | sort -u | head -5 | tr '\n' ' ')"
 
 print "\n$pass passed, $failed failed, $known known gaps"
 print -r -- "::notice title=airlock tests::$pass passed, $failed failed, $known known gaps"
