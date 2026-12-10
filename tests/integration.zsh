@@ -1,0 +1,141 @@
+#!/bin/zsh
+# Integration tests on a real Mac: create workspaces, start the sandbox, and
+# check every promise of docs/SECURITY-PLAN.md. Creates the clients ci-a, ci-b
+# and ci-c and removes them again. Run from the repo root: zsh tests/integration.zsh
+
+emulate -L zsh
+setopt pipe_fail
+
+A=${0:A:h:h}/bin/airlock
+export AIRLOCK_SIZE=200m AIRLOCK_SECRETS=keychain AIRLOCK_BANNER=0 AIRLOCK_UPDATE_CHECK=0
+export AIRLOCK_VAULTS=$HOME/Airlock-ci AIRLOCK_MOUNTS=$HOME/clients-ci AIRLOCK_CONFIG=/dev/null
+typeset -i pass=0 failed=0 known=0
+
+ok()    { (( ++pass ));   print -r -- "  ok    $1" }
+bad()   { (( ++failed )); print -r -- "  FAIL  $1"; print -r -- "::error title=airlock test::$1" }
+xfail() { (( ++known ));  print -r -- "  known $1"; print -r -- "::warning title=airlock known gap::$1" }
+
+inside() { zsh $A run ${2:-ci-a} -- /bin/sh -c "$1" </dev/null }
+# expect <description> <yes|no> <shell snippet run inside ci-a>
+expect() {
+  local out rc
+  out=$(inside "$3" 2>&1); rc=$?
+  if [[ $2 == yes && $rc == 0 ]] || [[ $2 == no && $rc != 0 ]]; then ok "$1"
+  else bad "$1 (should succeed: $2, rc=$rc: ${${out//$'\n'/ }[1,160]})"; fi
+}
+
+cleanup() {
+  zsh $A close -f -a &>/dev/null
+  local n
+  for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
+  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums
+  rm -f -- "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
+  return 0
+}
+trap cleanup EXIT
+
+print "== setup"
+print "macOS $(sw_vers -productVersion), zsh $ZSH_VERSION"
+print -r -- "top secret" >$HOME/airlock-ci-secret.txt
+mkdir -p $HOME/.ssh && print -r -- "fake key" >$HOME/.ssh/airlock-ci-key
+
+# F3: sample the process list while a workspace is created
+samples=$(mktemp)
+( while :; do ps -axo args= 2>/dev/null; done >$samples ) &
+sampler=$!
+zsh $A new ci-a >/dev/null 2>&1 && ok "airlock new ci-a" || bad "airlock new ci-a"
+kill $sampler 2>/dev/null; wait $sampler 2>/dev/null
+zsh $A new ci-b >/dev/null 2>&1 && ok "airlock new ci-b" || bad "airlock new ci-b"
+
+pw=$(security find-generic-password -s airlock -a ci-a -w 2>/dev/null)
+if [[ -z $pw ]]; then bad "volume password of ci-a is in the keychain"
+else
+  ok "volume password of ci-a is in the keychain"
+  if grep -qF -- "$pw" $samples; then bad "F3: volume password was visible in the process list during airlock new"
+  else ok "F3: volume password never appeared in the process list ($(wc -l <$samples | tr -d ' ') samples)"; fi
+fi
+rm -f $samples
+
+ra=$AIRLOCK_MOUNTS/ci-a rb=$AIRLOCK_MOUNTS/ci-b
+print -r -- "client b data" >$rb/repos/b.txt
+
+print "== the workspace works"
+expect "write in the workspace"                 yes "echo x > $ra/repos/x.txt && cat $ra/repos/x.txt"
+expect "HOME is the client home"                yes "[ \"\$HOME\" = $ra/.airlock/home ]"
+expect "write in the client home"               yes "echo x > \$HOME/.testrc"
+expect "TMPDIR is inside the volume and usable" yes "case \$TMPDIR in $ra/.airlock/tmp*) f=\$(mktemp) && rm \$f;; *) exit 1;; esac"
+expect "git works (init, commit)"               yes "cd $ra/repos && git init -q g && cd g && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x"
+expect "git config --global is writable"        yes "git config --global user.name ci && git config --global user.name"
+expect "ssh key of the client exists"           yes "test -r $ra/.airlock/ssh/id_ed25519.pub"
+expect "system tools run (ls, awk, curl -V)"    yes "ls / >/dev/null && awk 'BEGIN{exit 0}' && curl -V >/dev/null"
+
+print "== goal 1: nothing of your home or other clients"
+expect "real home file is unreadable"           no  "cat $HOME/airlock-ci-secret.txt"
+expect "~/.ssh is unreadable"                   no  "cat $HOME/.ssh/airlock-ci-key"
+expect "cannot write to the real home"          no  "echo x > $HOME/airlock-ci-written.txt"
+expect "other client's files are unreadable"    no  "cat $rb/repos/b.txt"
+expect "other client's volume file is unreadable" no "ls $AIRLOCK_VAULTS/ci-b.sparsebundle/bands"
+
+print "== goal 4: cannot widen its own permissions (F1)"
+expect "cannot write .airlock/secrets.env"      no  "echo X=1 >> $ra/.airlock/secrets.env"
+expect "cannot write .airlock/tools"            no  "echo aws=shared > $ra/.airlock/tools"
+expect "cannot write .airlock/allow-read"       no  "echo .ssh >> $ra/.airlock/allow-read"
+expect "cannot create .airlock/network"         no  "echo evil.example > $ra/.airlock/network"
+expect "cannot replace the shell rc"            no  "echo x >> $ra/.airlock/zsh/.zshrc"
+expect "cannot replace the ssh wrapper"         no  "echo x > $ra/.airlock/bin/ssh"
+expect "cannot change the ssh config"           no  "echo x >> $ra/.airlock/ssh/config"
+expect "can still write known_hosts"            yes "echo 'h ssh-ed25519 AAAA' >> $ra/.airlock/ssh/known_hosts"
+expect "can still write time notes"             yes "echo 1 >> $ra/.airlock/time/notes-test.log"
+
+# a change made outside must be reviewed: non-interactive start refuses
+print -r -- "FOO=op://Private/x/password" >>$ra/.airlock/secrets.env
+out=$(inside "true" 2>&1); rc=$?
+if (( rc != 0 )) && [[ $out == *"control files"* ]]; then ok "changed secrets.env is not used without review"
+else bad "changed secrets.env is not used without review (rc=$rc: ${${out//$'\n'/ }[1,160]})"; fi
+: >$ra/.airlock/secrets.env
+rm -f $HOME/.config/airlock/state/ci-a.sums
+
+print "== goal 2: credentials"
+outside_pid=$(sh -c 'sleep 600 >/dev/null 2>&1 & echo $!')
+expect "cannot signal processes outside"        no  "kill -0 $outside_pid"
+expect "can signal its own children"            yes "sleep 30 & kill \$!"
+kill $outside_pid 2>/dev/null
+OP_SERVICE_ACCOUNT_TOKEN=leak BW_SESSION=leak expect "password manager sessions are not inherited" yes "[ -z \"\$OP_SERVICE_ACCOUNT_TOKEN\$BW_SESSION\" ]"
+if print -r -- airlock-ci-clip | pbcopy 2>/dev/null && [[ $(pbpaste 2>/dev/null) == airlock-ci-clip ]]; then
+  out=$(inside "pbpaste" 2>/dev/null)
+  [[ $out == *airlock-ci-clip* ]] && bad "clipboard is readable inside" || ok "clipboard is not readable inside"
+else
+  print "  skip  clipboard (no pasteboard on this machine)"
+fi
+out=$(inside "security find-generic-password -s airlock -a ci-b -w" 2>/dev/null)
+if [[ -n $out && $out == "$(security find-generic-password -s airlock -a ci-b -w 2>/dev/null)" ]]; then
+  xfail "F2: the workspace can read another client's volume password from the login keychain (step 2)"
+else ok "F2: other clients' volume passwords are not readable"; fi
+out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 2>/dev/null)
+[[ $out == *reached* ]] && xfail "F6: unrestricted network access (step 4)" || ok "F6: no direct network access"
+
+print "== shell and commands"
+out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; print SHELL_OK' </dev/null 2>&1)
+[[ $out == *SHELL_OK* && $out == *"airlock commands"* ]] && ok "interactive shell loads the workspace commands" || bad "interactive shell loads the workspace commands (${${out//$'\n'/ }[1,200]})"
+zsh $A tools ci-a >/dev/null 2>&1 && ok "airlock tools" || bad "airlock tools"
+zsh $A share ci-a clipboard >/dev/null 2>&1 && zsh $A profile ci-a | grep -q pasteboard && bad "share clipboard removes the deny" || ok "share clipboard removes the deny"
+zsh $A isolate ci-a clipboard >/dev/null 2>&1
+
+print "== recovery file"
+rec=$(mktemp -u).enc
+if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret export $rec >/dev/null 2>&1 && [[ -s $rec ]]; then
+  ok "secret export"
+  security delete-generic-password -s airlock -a ci-b &>/dev/null
+  zsh $A close ci-b >/dev/null 2>&1
+  if print -r -- 'correct horse battery' | zsh $A secret import $rec >/dev/null 2>&1 && zsh $A run ci-b -- /usr/bin/true </dev/null >/dev/null 2>&1; then
+    ok "secret import restores a lost keychain entry and the volume opens"
+  else bad "secret import restores a lost keychain entry and the volume opens"; fi
+  print -r -- 'wrong passphrase!!' | zsh $A secret import $rec >/dev/null 2>&1 && bad "import rejects a wrong passphrase" || ok "import rejects a wrong passphrase"
+else bad "secret export"; fi
+rm -f $rec
+
+zsh $A close -a >/dev/null 2>&1; [[ -z "$(zsh $A list | grep '●')" ]] && ok "close --all unmounts everything" || bad "close --all unmounts everything"
+
+print "\n$pass passed, $failed failed, $known known gaps"
+print -r -- "::notice title=airlock tests::$pass passed, $failed failed, $known known gaps"
+(( failed == 0 ))

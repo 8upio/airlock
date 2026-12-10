@@ -47,6 +47,13 @@ fi
 # ---- verify ----
 ( cd "$tmp" && shasum -a 256 -c airlock.tar.gz.sha256 >/dev/null ) || die "checksum mismatch, aborting"
 
+# ---- provenance: built by the release workflow of this repo? (needs gh, signed in)
+if command -v gh >/dev/null && gh auth status &>/dev/null; then
+  if gh attestation verify "$tmp/airlock.tar.gz" -R "$repo" &>/dev/null; then say "provenance verified (GitHub attestation)"
+  elif [[ ${AIRLOCK_REQUIRE_ATTESTATION:-0} == 1 ]]; then die "no valid build attestation for this download"
+  else say "no build attestation found (older release?), continuing on the checksum alone"; fi
+fi
+
 # ---- install side by side, switch the 'current' link ----
 mkdir -p "$tmp/x"
 tar -xzf "$tmp/airlock.tar.gz" -C "$tmp/x"

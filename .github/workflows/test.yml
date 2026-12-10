@@ -1,0 +1,31 @@
+name: test
+
+# Integration tests on real macOS: volumes, sandbox, keychain.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax
+        run: |
+          for f in bin/airlock share/*.zsh share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
+      - name: Integration tests
+        run: zsh tests/integration.zsh
+      - name: Profile (for debugging)
+        if: always()
+        run: |
+          mkdir -p "$HOME/clients/dbg" && zsh bin/airlock profile dbg | tail -30

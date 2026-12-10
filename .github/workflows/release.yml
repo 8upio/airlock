@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -61,6 +63,14 @@ jobs:
         with:
           name: airlock-${{ steps.v.outputs.version }}
           path: dist/*
+
+      - name: Attest build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/airlock.tar.gz
+            dist/get.sh
 
       - name: Release
         if: github.ref_type == 'tag'

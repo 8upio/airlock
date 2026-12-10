@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.7.3
+AIRLOCK_VERSION=0.8.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -84,7 +84,16 @@ secret_stores() {
 }
 
 # keychain
-kc_store() { security add-generic-password -U -s airlock -a "$1" -l "airlock: $1" -w "$2" >/dev/null }
+kc_store() {   # name password: the password goes through stdin, never through argv
+  if [[ $2 =~ '^[A-Za-z0-9+/=_.-]+$' ]]; then
+    print -r -- "add-generic-password -U -s airlock -a \"$1\" -l \"airlock: $1\" -w \"$2\"" | security -i >/dev/null 2>&1
+  else
+    # only for volumes created by hand with an unusual password
+    warn "password for $1 has unusual characters; passing it to security as an argument"
+    security add-generic-password -U -s airlock -a "$1" -l "airlock: $1" -w "$2" >/dev/null
+  fi
+  [[ $(kc_read "$1") == "$2" ]] || die "could not store the password for $1 in the keychain"
+}
 kc_read()  { security find-generic-password -s airlock -a "$1" -w 2>/dev/null }
 
 # 1Password
@@ -104,14 +113,17 @@ op_need() {    # loud check with the actual reason
 }
 op_store() {
   op_need
-  local err
-  if op item get "airlock-$1" --vault "$AIRLOCK_OP_VAULT" &>/dev/null; then
-    err=$(op item edit "airlock-$1" --vault "$AIRLOCK_OP_VAULT" "password=$2" 2>&1 >/dev/null) || die "1Password: could not update airlock-$1: $err"
-  else
-    err=$(op item create --vault "$AIRLOCK_OP_VAULT" --category password --title "airlock-$1" \
-      "password=$2" "notesPlain=Volume password for the airlock workspace $1" 2>&1 >/dev/null) || die "1Password: could not create airlock-$1: $err"
-  fi
+  # The item is sent as a JSON template on stdin, so the password never shows
+  # up in the process list. An existing item is replaced: new one first, then
+  # the old one is removed.
+  local err old
+  old=$(op item get "airlock-$1" --vault "$AIRLOCK_OP_VAULT" --format json 2>/dev/null | grep -o '"id": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/') || true
+  err=$(print -r -- "{\"title\":\"airlock-$1\",\"category\":\"PASSWORD\",\"fields\":[{\"id\":\"password\",\"type\":\"CONCEALED\",\"purpose\":\"PASSWORD\",\"label\":\"password\",\"value\":\"$(json_escape "$2")\"},{\"id\":\"notesPlain\",\"type\":\"STRING\",\"purpose\":\"NOTES\",\"label\":\"notesPlain\",\"value\":\"Volume password for the airlock workspace $1\"}]}" \
+    | op item create --vault "$AIRLOCK_OP_VAULT" - 2>&1 >/dev/null) || die "1Password: could not create airlock-$1: $err"
+  [[ -n $old ]] && { op item delete "$old" --vault "$AIRLOCK_OP_VAULT" &>/dev/null || warn "1Password: old item airlock-$1 ($old) could not be removed" }
+  return 0
 }
+json_escape() { local v=${1//\\/\\\\}; print -rn -- ${v//\"/\\\"} }
 op_read() { command -v op >/dev/null && op read "op://$AIRLOCK_OP_VAULT/airlock-$1/password" 2>/dev/null }
 
 # Bitwarden
@@ -217,8 +229,8 @@ cmd_secret() {   # client|--all show|backup [store]|restore  ·  export|import <
       ask_pass "Passphrase for the recovery file (remember it, it is not stored)"
       plain=""
       for n in $names; do plain+="$n"$'\t'"$(secret_read $n)"$'\n'; done
-      print -rn -- "$plain" | AIRLOCK_RECOVERY_PASS=$REPLY openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -a \
-        -pass env:AIRLOCK_RECOVERY_PASS -out "$f" || die "encryption failed"
+      print -rn -- "$plain" | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -a \
+        -pass fd:3 -out "$f" 3< <(print -r -- "$REPLY") || die "encryption failed"
       chmod 600 "$f"
       mkdir -p "${RECOVERY_STATE:h}"; print -rl -- $names >"$RECOVERY_STATE"
       info "recovery file written: $f (${#names} workspaces). Keep it somewhere off this Mac."
@@ -227,8 +239,8 @@ cmd_secret() {   # client|--all show|backup [store]|restore  ·  export|import <
       [[ -r $f ]] || die "usage: airlock secret import <file>"
       local pp line
       print -n "Passphrase: "; read -rs pp; print
-      plain=$(AIRLOCK_RECOVERY_PASS=$pp openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -a \
-        -pass env:AIRLOCK_RECOVERY_PASS -in "$f" 2>/dev/null) || die "wrong passphrase or damaged file"
+      plain=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -a \
+        -pass fd:3 -in "$f" 3< <(print -r -- "$pp") 2>/dev/null) || die "wrong passphrase or damaged file"
       for line in ${(f)plain}; do
         n=${line%%$'\t'*} pw=${line#*$'\t'}
         valid_name $n
@@ -421,8 +433,8 @@ extra_reads() {   # client -> one path per line
 ensure_layout() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock f t
-  mkdir -p "$a"/{zsh,bin,ssh,home}
-  chmod 700 "$a/ssh" "$a/home"
+  mkdir -p "$a"/{zsh,bin,ssh,home,tmp,time,claude}
+  chmod 700 "$a/ssh" "$a/home" "$a/tmp"
   load_ws $name
   apply_tools $name
 
@@ -559,6 +571,70 @@ gen_profile() {
   fi
   print -r -- ";; ... and the client volume, read-write"
   print -r -- "(allow file-read-data file-write* (subpath $(sb_quote ${root:A})))"
+
+  # The workspace must not change what airlock reads OUTSIDE the sandbox on the
+  # next start (tools, allow-read, secrets.env, network, ...): that would let it
+  # widen its own permissions. Only its own data under .airlock stays writable.
+  local a=${root:A}/.airlock
+  print -r -- ";; control files are read-only inside the sandbox"
+  print -r -- "(deny file-write* (subpath $(sb_quote $a)))"
+  print -r -- "(allow file-write*"
+  for p in home claude time tmp; do print -r -- "  (subpath $(sb_quote $a/$p))"; done
+  for p in zsh_history gitconfig ssh/known_hosts; do print -r -- "  (regex #\"^$(sb_regex $a/$p)\")"; done
+  print -r -- ")"
+
+  print -r -- ";; no signals to, and no details about, processes outside this sandbox"
+  print -r -- "(deny signal)"
+  print -r -- "(allow signal (target same-sandbox))"
+  print -r -- ";; no remote control of other apps"
+  print -r -- "(deny appleevent-send)"
+  if [[ $(tool_mode clipboard) == isolated ]]; then
+    print -r -- ";; no clipboard (airlock share <client> clipboard turns it on)"
+    print -r -- "(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
+  fi
+}
+
+sb_regex() {   # path -> escaped for a Seatbelt regex literal inside #"..."
+  local v=$1
+  v=${v//\\/\\\\}; v=${v//./\\.}; v=${v//+/\\+}; v=${v//\(/\\(}; v=${v//\)/\\)}
+  v=${v//\[/\\[}; v=${v//\]/\\]}; v=${v//\"/\\\"}
+  print -rn -- $v
+}
+
+# Control files are read outside the sandbox. If one changed since the last
+# start and airlock did not change it, show it and ask before using it.
+STATE_DIR=$HOME/.config/airlock/state
+control_sums() {   # client -> "sha  file" lines
+  local a=$(mount_of $1)/.airlock f
+  for f in tools allow-read secrets.env network; do
+    [[ -e $a/$f ]] && print -r -- "$(shasum -a 256 <"$a/$f" | cut -d' ' -f1)  $f"
+  done
+  return 0
+}
+control_trust() { mkdir -p "$STATE_DIR"; control_sums $1 >"$STATE_DIR/$1.sums" }
+control_check() {   # client
+  local name=$1 a=$(mount_of $1)/.airlock st="$STATE_DIR/$1.sums" line f
+  [[ -e $st ]] || { control_trust $name; return 0 }
+  local now=$(control_sums $name)
+  [[ $now == "$(<$st)" ]] && return 0
+  local -a changed=()
+  for line in ${(f)now}; do grep -qxF -- "$line" "$st" || changed+=(${line##* }); done
+  for line in ${(f)"$(<$st)"}; do f=${line##* }; [[ -e $a/$f ]] || changed+=("$f (removed)"); done
+  warn "control files of '$name' changed since the last start: ${(j:, :)${(u)changed}}"
+  for f in ${(u)changed}; do
+    case $f in
+      secrets.env)
+        print -ru2 -- "  secrets.env sets: ${(j:, :)${(f)"$(grep -vE '^[[:space:]]*(#|$)' "$a/secrets.env" | cut -d= -f1)"}}"
+        grep -o 'op://[^[:space:]]*' "$a/secrets.env" 2>/dev/null | sed 's/^/    reads from 1Password: /' >&2 ;;
+      tools|allow-read|network)
+        grep -vE '^[[:space:]]*(#|$)' "$a/$f" 2>/dev/null | sed "s/^/  $f: /" >&2 ;;
+    esac
+  done
+  [[ -t 0 && -t 2 ]] || die "review needed: run 'airlock shell $name' in a terminal and confirm the changes"
+  print -nu2 -- "Did you make these changes? Use them? [y/N] "
+  read -q || { print -u2; die "not started. Fix the files under $a or confirm next time." }
+  print -u2
+  control_trust $name
 }
 
 sandbox_exec() {   # name cmd...
@@ -566,6 +642,7 @@ sandbox_exec() {   # name cmd...
   local root=$(mount_of $name)
   local a=$root/.airlock
   update_check_bg
+  control_check $name
   ensure_layout $name
   local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
   gen_profile $name >"$profile"
@@ -584,6 +661,9 @@ sandbox_exec() {   # name cmd...
     AIRLOCK_TIME=$AIRLOCK_TIME
     AIRLOCK_IDLE_MIN=$AIRLOCK_IDLE_MIN
   )
+  # Own temp dir per client. Claude in Chrome finds its bridge socket through
+  # the real TMPDIR, so a workspace that shares chrome keeps it.
+  [[ $(tool_mode chrome) == isolated ]] && env+=(TMPDIR=$a/tmp/)
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
   [[ $(tool_mode ssh) == isolated ]] && env+=(GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'" SSH_AUTH_SOCK=)
@@ -659,6 +739,7 @@ cmd_new() {
   do_mount $name
   scaffold $name
   ensure_key $name
+  control_trust $name
   info "created $name -> $(mount_of $name) (volume password stored in $AIRLOCK_SECRETS)"
   if ! has_backup $name; then
     warn "the volume password exists only in this Mac's keychain. Back it up now:"
@@ -738,6 +819,7 @@ set_mode() {   # client mode tool...
     info "$t -> $(tool_mode $t) in $n"
   done
   save_ws $n
+  control_trust $n
   ensure_layout $n
   info "takes effect in the next airlock shell/open for $n"
 }
