@@ -91,8 +91,13 @@ A held connection times out after 30 s as denied. Inside the workspace, `al net`
 - External review of profile, proxy and installer once step 5 is default.
 - Per-client Chrome profile, so Claude in Chrome does not drive the browser that holds other clients' sessions.
 
+## Decided
+
+- Threat model as above; the proxy's limits are accepted.
+- Proxy as a small signed Go binary, with `log`, `ask` and `enforce` modes.
+- Clipboard switchable per client, isolated by default.
+
 ## Open decisions
 
 1. Signing of `airlock-proxy`: Developer ID and notarization (needs an Apple Developer account) or ad-hoc signature plus GitHub attestation.
-2. Clipboard default: isolated (no copy and paste between workspace and Mac) or shared.
-3. Localhost: may a workspace reach any local port by default (dev servers), or only ports it lists.
+2. Localhost: may a workspace reach any local port by default (dev servers), or only ports it lists.
