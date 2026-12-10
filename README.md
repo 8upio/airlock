@@ -199,6 +199,17 @@ airlock tools acme aws default     # back to the default
 - Changes apply on the next `airlock open` / `airlock shell`.
 - Special tools: `claude` isolated sets `CLAUDE_CONFIG_DIR` to the workspace; `ssh` isolated means per-client key, no agent; `claude-bin` shared lets Claude update itself (share `localbin` too, the updater rewrites `~/.local/bin/claude`); `zsh` isolated means the shell reads rc files from the client `$HOME` only.
 
+## What a workspace cannot do
+
+Tested on macOS in CI (`tests/integration.zsh`); the full plan and the known gaps are in [docs/SECURITY-PLAN.md](docs/SECURITY-PLAN.md).
+
+- read or write your real home, `~/.ssh`, other clients' volumes
+- change its own airlock settings (`.airlock/tools`, `allow-read`, `secrets.env`): they are read-only inside, and if they changed outside airlock asks before the next start
+- signal processes outside the sandbox, send AppleEvents to other apps
+- read the clipboard, unless you run `airlock share <client> clipboard`
+
+Known gaps until the next steps land: the login keychain is still reachable (a workspace can read airlock's volume passwords from it), and there is no network restriction yet.
+
 ## Claude in Chrome
 
 Claude Code finds the Chrome extension through files in your real home (`~/Library/Application Support/Google/Chrome/…`), which a workspace does not see, so `/chrome` reports "Extension: Not detected". Turn it on per client:

@@ -1,6 +1,6 @@
 # airlock security plan
 
-Status: plan under discussion (December 2026). Nothing in here is implemented unless marked done.
+Status: step 1 is implemented (0.8.0); steps 2 to 5 are planned.
 
 ## Threat model
 
@@ -20,7 +20,7 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 | # | Finding | Goal violated |
 |---|---|---|
 | F1 | The workspace can write its own control files: `.airlock/tools`, `allow-read`, `secrets.env`. airlock reads them outside the sandbox on the next start. An agent can add `.ssh` to `allow-read`, switch `aws` to `shared`, or add `X=op://Private/<any item>/password` to `secrets.env`, which `op run` then resolves with your login. | 2, 4 |
-| F2 | Volume passwords are created by the `security` tool, so `security find-generic-password -s airlock -a <any client> -w` likely returns them without a prompt. The sandbox can read the login keychain file and reach the keychain service. | 2 |
+| F2 | **Confirmed by test.** Volume passwords are created by the `security` tool, so `security find-generic-password -s airlock -a <any client> -w` returns them without a prompt. The sandbox can read the login keychain file and reach the keychain service. | 2 |
 | F3 | Volume passwords appear in process arguments (`security add-generic-password -w <pw>`, `op item create password=<pw>`), visible to every local process, including sandboxed ones, via `ps`. | 2 |
 | F4 | All workspaces share `/tmp` and `$TMPDIR`. | 1 |
 | F5 | The profile is `(allow default)`: clipboard, AppleEvents, signals to other processes, all Mach services and all network access are open. | 2, 3 |
@@ -29,13 +29,18 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 
 ## Plan
 
-### Step 1: close the cheap holes
+### Step 1: close the cheap holes (done in 0.8.0)
 
-- **Control files read-only inside the sandbox (F1).** Seatbelt write-deny for `.airlock/` except the parts a workspace must write: `home/`, `claude/`, `time/`, `zsh_history`, `ssh/known_hosts`. `tools`, `allow-read`, `secrets.env`, `network`, `zsh/`, `bin/` and `ssh/config` are changed only by `airlock` commands outside. airlock additionally shows a diff and asks when `secrets.env`, `tools` or `allow-read` changed since the last start (hash kept outside the volume).
-- **No passwords in arguments (F3).** `security -i` with the command on stdin; `op item create` from a JSON template on stdin; recovery export with `-pass fd:` instead of an environment variable. Bitwarden already goes through stdin.
-- **Own temp directory per client (F4).** `TMPDIR` inside the volume; `/tmp` and `/var/folders` of others denied.
-- **Targeted denies in the current profile (part of F5).** Clipboard (`com.apple.pasteboard.1`), AppleEvents, signals and process info for processes outside the sandbox, writes to `.git/hooks` and `.git/config`. Clipboard is a tool mode (`clipboard`: isolated by default, shareable per client); `al key` then hands the copy to the outside.
-- **CI.** Integration tests on a macOS runner that create a volume, start the sandbox and assert every line of the threat model (each finding above becomes a test that fails first). Build provenance attestations for release assets. ShellCheck does not support zsh, so it only covers POSIX snippets; `zsh -n` stays.
+Verified by `tests/integration.zsh` on a GitHub macOS runner (39 checks).
+
+- **Control files read-only inside the sandbox (F1): done.** `.airlock/` is write-denied except `home/`, `claude/`, `time/`, `tmp/`, `zsh_history`, `gitconfig` and `ssh/known_hosts`. When `tools`, `allow-read`, `secrets.env` or `network` changed since the last start and airlock did not change them, airlock shows what they now contain (for `secrets.env`: variable names and 1Password references, never values) and asks before starting; without a terminal it refuses.
+- **No passwords in arguments (F3): done for the keychain** (`security -i`, verified by sampling the process list during `airlock new`) and the recovery file (`-pass fd:`). The 1Password path now sends a JSON template on stdin but has **not been run against a real account yet**. Bitwarden already used stdin.
+- **Own temp directory per client (F4): partly.** `TMPDIR` points into the volume (unless the workspace shares `chrome`, whose bridge socket lives in the real one). `/tmp` itself is still shared; closing that is part of step 5.
+- **Targeted denies (part of F5): done** for signals to processes outside the sandbox, AppleEvents, and the clipboard (tool `clipboard`, isolated by default, `airlock share <client> clipboard`). The clipboard check is skipped on machines without a pasteboard, so confirm it once on a real Mac. Not done: hiding other processes from `ps` (moved to step 5).
+- **Dropped: write protection for `.git/hooks` and `.git/config`.** In airlock the whole terminal, including your own `git`, runs inside the sandbox, so a planted hook runs with the same rights the agent already has, and denying `.git/config` breaks ordinary git commands. The repository scan in step 3 reports hooks instead.
+- **CI: done.** Integration tests on macOS for every push; build provenance attestations for release assets, checked by `get.sh` when `gh` is available.
+
+Found on the way and fixed: a background process of the time tracking kept the volume busy, so `airlock close` could fail for up to a minute after leaving a shell; client volumes are no longer indexed by Spotlight.
 
 ### Step 2: keychain per client (F2)
 
