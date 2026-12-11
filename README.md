@@ -239,7 +239,7 @@ Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok conf
 Every workspace has its own keychain, `.airlock/home/Library/Keychains/airlock.keychain-db`, inside the encrypted volume. It is the default keychain for everything started in the workspace, so Claude Code, `gh` and other tools keep their logins there. Your login keychain, where airlock keeps the volume passwords of all clients, cannot be opened from inside.
 
 - airlock creates the keychain on the first start, unlocks it before every start and locks it on `airlock close`. Its random password is in `.airlock/keychain.pw`, which the workspace cannot read.
-- After updating from a version before 0.9, a workspace no longer sees logins stored in your login keychain: log in once per workspace (`claude` → `/login`, `gh auth login`).
+- After updating from a version before 0.9, a workspace no longer sees logins stored in your login keychain: log in once per workspace (`claude` → `/login`, `gh auth login`). `gh auth status` shows every host: one whose token stayed behind in the login keychain is listed as invalid. Log in to it again, or drop it with `gh auth logout -h <host> -u <user>` if this client does not need it. With a stale `github.com` entry, `gh` commands outside a repo ask `github.com` and fail with HTTP 401 even though your GitHub Enterprise login works.
 - `airlock share <client> keychain` passes your login keychain through as before. Code in that workspace can then read whatever the keychain gives out without asking, including the volume passwords of all clients. The client's own keychain is kept and comes back with `airlock isolate <client> keychain`.
 - If `keychain.pw` is lost, the keychain cannot be unlocked: move `airlock.keychain-db` away and log in again.
 
