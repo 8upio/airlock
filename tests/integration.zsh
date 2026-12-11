@@ -120,7 +120,7 @@ OP_SERVICE_ACCOUNT_TOKEN=leak BW_SESSION=leak expect "password manager sessions 
 export GH_TOKEN=leak AWS_SECRET_ACCESS_KEY=leak AWS_PROFILE=mine MY_SERVICE_API_KEY=leak STRIPE_KEY=leak KUBECONFIG=/x \
        NODE_OPTIONS=--require=/x BASH_ENV=/x DYLD_LIBRARY_PATH=/x AIRLOCK_CI_PLAIN=stays AIRLOCK_CI_SIGNING_KEY=wanted \
        airlock_ci_api_token=leak PYTHONPATH=/x GIT_PROXY_COMMAND=/x AIRLOCK_CI_MIRROR=https://me:leak@example.com/x AIRLOCK_CI_SITE=https://example.com/x \
-       AIRLOCK_CI_ORIGIN=https://leak@example.com/x 'AIRLOCK_CI_HOOK=https://example.com/x?a=1&access_token=leak'
+       AIRLOCK_CI_ORIGIN=https://leak@example.com/x 'AIRLOCK_CI_HOOK=https://example.com/x?a=1&X-Amz-Signature=leak'
 expect "tokens of your shell do not reach the workspace"       yes "[ -z \"\$GH_TOKEN\$AWS_SECRET_ACCESS_KEY\$AWS_PROFILE\$MY_SERVICE_API_KEY\$STRIPE_KEY\$KUBECONFIG\" ]"
 expect "nor do interpreter hooks"                              yes "[ -z \"\$NODE_OPTIONS\$BASH_ENV\$DYLD_LIBRARY_PATH\" ]"
 expect "names in lower case, search paths of interpreters and addresses with a password neither" yes "[ -z \"\$airlock_ci_api_token\$PYTHONPATH\$GIT_PROXY_COMMAND\$AIRLOCK_CI_MIRROR\$AIRLOCK_CI_ORIGIN\$AIRLOCK_CI_HOOK\" ] && [ -n \"\$AIRLOCK_CI_SITE\" ]"
