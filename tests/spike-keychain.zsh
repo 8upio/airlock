@@ -11,7 +11,18 @@
 #   - with `keychain` isolated and NO client keychain, add-generic-password hangs
 #   - open: `unlock-keychain -p` right after create said "passphrase not correct"
 #
-# Round 2: lock, unlock (argv, stdin), remount. Diagnostic only, never fails.
+# Round 2 found:
+#   - lock/unlock work (argv and `security -i` on stdin) for any keychain NOT
+#     named login.keychain-db; a locked keychain makes find hang (dialog)
+#   - a keychain named login.keychain-db in $HOME/Library/Keychains: unlock
+#     always returns errSecAuthFailed although the keychain is unlocked
+#     afterwards (login keychain special case; may test the password against
+#     the account, so we do not want it)
+#   - the volume unmounts with a keychain on it; after remount it is still
+#     unlocked (securityd keeps the state): lock it on close
+#
+# Round 3: a keychain with another name, made the default for that HOME only.
+# Diagnostic only, never fails.
 # CI only. It changes keychain settings and must not run on a real Mac.
 
 emulate -L zsh
@@ -54,79 +65,95 @@ cleanup() {
 trap cleanup EXIT
 
 print -r -- "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
-
-# cycle <label> <home> <keychain path>: create, add, lock, find, unlock variants
-cycle() {
-  local l=$1 home=$2 kc=$3
-  local -a e=(env HOME=$home)
-  mkdir -p ${kc:h}
-  run $l-create        $e security create-keychain -p pw123 $kc
-  run $l-settings      $e security set-keychain-settings $kc
-  run $l-info          $e security show-keychain-info $kc
-  run $l-add           $e security add-generic-password -s airlock-spike -a x -w val $kc
-  run $l-unlock-fresh  $e security unlock-keychain -p pw123 $kc
-  local fresh=$?
-  run $l-lock          $e security lock-keychain $kc
-  run $l-info-locked   $e security show-keychain-info $kc
-  run $l-find-locked   $e security find-generic-password -s airlock-spike -a x -w $kc
-  local locked_rc=$? locked_out=$REPLY
-  run $l-unlock-wrong  $e security unlock-keychain -p nope $kc
-  run $l-unlock-argv   $e security unlock-keychain -p pw123 $kc
-  local argv=$?
-  run $l-find-unlocked $e security find-generic-password -s airlock-spike -a x -w $kc
-  local after=$REPLY
-  run $l-lock2         $e security lock-keychain $kc
-  sec_stdin $l-unlock-stdin $home "unlock-keychain -p pw123 $kc"
-  local stdin=$?
-  run $l-find-stdin    $e security find-generic-password -s airlock-spike -a x -w $kc
-  finding "$l: unlock fresh rc=$fresh, locked find rc=$locked_rc ($( [[ $locked_out == val ]] && print READABLE || print 'not readable')), unlock argv rc=$argv -> find '$after', unlock stdin rc=$stdin -> find '$REPLY'"
+REAL_PLIST=$REAL_HOME/Library/Preferences/com.apple.security.plist
+state() {
+  print -r -- "[$1] real default: $(security default-keychain 2>&1 | tr -d '\n')"
+  print -r -- "[$1] real list:    $(security list-keychains 2>&1 | tr -s ' \n' ' ')"
+  print -r -- "[$1] real plist:   $( [[ -e $REAL_PLIST ]] && shasum $REAL_PLIST | cut -c1-12 || print none)"
 }
+prefs() {   # label home
+  print -r -- "[$1] files under $2/Library:"
+  (cd $2/Library && find . -type f | sed 's/^/      /')
+  local f=$2/Library/Preferences/com.apple.security.plist
+  [[ -e $f ]] && plutil -p $f 2>&1 | sed 's/^/      plist: /'
+}
+state before
 
 print -r -- ""
-print -r -- "== U: lock and unlock, no sandbox"
-H=$(mktemp -d); H=${H:A}/home; mkdir -p $H/Library/Keychains
-cycle U1-control-real-home   $REAL_HOME $REAL_HOME/Library/Keychains/airlock-spike-ctl.keychain-db
-cycle U2-home-login          $H         $H/Library/Keychains/login.keychain-db
-cycle U3-home-other-name     $H         $H/Library/Keychains/other.keychain-db
-cycle U4-home-other-dir      $H         $H/kc/elsewhere.keychain-db
+print -r -- "== X: other name, default for this HOME only, no sandbox"
+H=$(mktemp -d); H=${H:A}/home; KC=$H/Library/Keychains/airlock.keychain-db
+mkdir -p $H/Library/Keychains $H/Library/Preferences
+h() { local l=$1; shift; run $l env HOME=$H "$@" }
+h X1-create        security create-keychain -p pw123 $KC
+h X1-settings      security set-keychain-settings $KC
+h X1-default-0     security default-keychain
+h X1-list-0        security list-keychains
+h X1-set-default   security default-keychain -s $KC
+h X1-set-list      security list-keychains -s $KC
+h X1-default-1     security default-keychain
+d1=$REPLY
+h X1-list-1        security list-keychains
+prefs X1 $H
+state after-X1
+[[ $d1 == *$KC* ]] && finding "X1: default-keychain -s under HOME override makes it the default for that HOME" \
+                   || finding "X1: default-keychain -s under HOME override did NOT take ($d1)"
+[[ -e $H/Library/Preferences/com.apple.security.plist ]] && finding "X1: the setting is a plist inside that HOME" \
+                                                         || finding "X1: no plist inside that HOME"
+h X2-add           security add-generic-password -s airlock-spike -a x -w val
+h X2-find          security find-generic-password -s airlock-spike -a x -w
+x2=$REPLY
+run X2-find-real   security find-generic-password -s airlock-spike -a x -w
+[[ $x2 == val && $REPLY != val ]] && finding "X2: add/find without a keychain argument use the HOME's default; the real keychain is untouched" \
+                                  || finding "X2: FAILED (home: '$x2', real: '$REPLY')"
+security delete-generic-password -s airlock-spike &>/dev/null
+h X3-lock          security lock-keychain $KC
+h X3-unlock-wrong  security unlock-keychain -p nope $KC
+h X3-find-locked   security find-generic-password -s airlock-spike -a x -w
+x3=$? x3o=$REPLY
+sec_stdin X3-unlock-stdin $H "unlock-keychain -p pw123 $KC"
+x3u=$?
+h X3-find          security find-generic-password -s airlock-spike -a x -w
+finding "X3: after a wrong password: find rc=$x3 ($( [[ $x3o == val ]] && print READABLE || print 'not readable')); right password via stdin rc=$x3u -> find '$REPLY'"
+
+# can we write the plist ourselves instead of calling security (no side effects)?
+H2=$(mktemp -d); H2=${H2:A}/home; KC2=$H2/Library/Keychains/airlock.keychain-db
+mkdir -p $H2/Library/Keychains $H2/Library/Preferences
+run X4-create env HOME=$H2 security create-keychain -p pw123 $KC2
+[[ -e $H/Library/Preferences/com.apple.security.plist ]] && sed "s|$H|$H2|g" <(plutil -convert xml1 -o - $H/Library/Preferences/com.apple.security.plist) >$H2/Library/Preferences/com.apple.security.plist
+run X4-default env HOME=$H2 security default-keychain
+[[ $REPLY == *$KC2* ]] && finding "X4: a plist written by hand is honoured" || finding "X4: a plist written by hand is NOT honoured ($REPLY)"
 
 print -r -- ""
-print -r -- "== S: client keychain on the volume, sandbox, remount"
+print -r -- "== S: the same on a client volume, inside the sandbox"
 zsh $A new sp-a >/dev/null 2>&1 || print -r -- "FAILED: airlock new sp-a"
 zsh $A isolate sp-a keychain >/dev/null 2>&1 || print -r -- "FAILED: isolate keychain"
-ra=$AIRLOCK_MOUNTS/sp-a; ch=$ra/.airlock/home; CKC=$ch/Library/Keychains/login.keychain-db
+real_pw=$(security find-generic-password -s airlock -a sp-a -w 2>/dev/null)
+ra=$AIRLOCK_MOUNTS/sp-a; ch=$ra/.airlock/home; CKC=$ch/Library/Keychains/airlock.keychain-db
 inside() { local l=$1; shift; run $l zsh $A run sp-a -- /bin/sh -c "$*" }
-mkdir -p $ch/Library/Keychains
-run S1-create    env HOME=$ch security create-keychain -p pw123 $CKC
-run S1-settings  env HOME=$ch security set-keychain-settings $CKC
-inside S1-add    "security add-generic-password -s airlock-spike -a in -w val"
-inside S1-find   "security find-generic-password -s airlock-spike -a in -w"
-[[ $REPLY == val ]] || finding "S1: add/find inside FAILED this time"
-
-inside S2-lock-inside "security lock-keychain"
-inside S2-find-locked "security find-generic-password -s airlock-spike -a in -w"
-s2=$? s2o=$REPLY
-finding "S2: find inside while locked: rc=$s2 ($( [[ $s2o == val ]] && print READABLE || print 'not readable'))$( (( s2 == 142 )) && print ', it HANGS (dialog nobody sees)')"
-inside S2-unlock-inside "security unlock-keychain -p pw123"
-finding "S2: unlock from inside the sandbox with the password: rc=$?"
-run S2-lock      env HOME=$ch security lock-keychain $CKC
-run S2-unlock    env HOME=$ch security unlock-keychain -p pw123 $CKC
-inside S2-find-after-unlock "security find-generic-password -s airlock-spike -a in -w"
-finding "S2: after unlock outside, find inside -> '$REPLY'"
-
-out=$(T 60 zsh $A close sp-a 2>&1); rc=$?
-print -r -- "[S3-close] rc=$rc ${out//$'\n'/ }"
-(( rc == 0 )) && finding "S3: the volume unmounts with a client keychain on it" || finding "S3: the client keychain keeps the volume BUSY"
-inside S3-find-after-remount "security find-generic-password -s airlock-spike -a in -w"
-s3=$? s3o=$REPLY
-finding "S3: after remount, without unlocking: rc=$s3 ($( [[ $s3o == val ]] && print 'still unlocked' || print 'locked'))"
-sec_stdin S3-unlock-stdin $ch "unlock-keychain -p pw123 $CKC"
-inside S3-find-after-unlock "security find-generic-password -s airlock-spike -a in -w"
-finding "S3: after remount and unlock via stdin: find -> '$REPLY'"
-
-# what gh and Claude Code do: add -U (update), then find, from inside
-inside S4-add-update "security add-generic-password -U -s 'Claude Code-credentials' -a runner -w tok1 && security add-generic-password -U -s 'Claude Code-credentials' -a runner -w tok2 && security find-generic-password -s 'Claude Code-credentials' -a runner -w"
-finding "S4: add -U twice and find inside -> '$REPLY'"
+mkdir -p $ch/Library/Keychains $ch/Library/Preferences
+sec_stdin S1-create   $ch "create-keychain -p pw123 $CKC"
+run S1-settings       env HOME=$ch security set-keychain-settings $CKC
+run S1-set-default    env HOME=$ch security default-keychain -s $CKC
+run S1-set-list       env HOME=$ch security list-keychains -s $CKC
+prefs S1 $ch
+state after-S1
+inside S2-default     "security default-keychain"
+inside S2-list        "security list-keychains"
+inside S2-add         "security add-generic-password -U -s 'Claude Code-credentials' -a runner -w tok1"
+inside S2-find        "security find-generic-password -s 'Claude Code-credentials' -a runner -w"
+[[ $REPLY == tok1 ]] && finding "S2: inside the sandbox, add/find use the client keychain" || finding "S2: add/find inside FAILED ('$REPLY')"
+out=$(T 25 zsh $A run sp-a -- /bin/sh -c "security find-generic-password -s airlock -a sp-a -w; security find-generic-password -s airlock -a sp-a -w $REAL_HOME/Library/Keychains/login.keychain-db; security dump-keychain -d $REAL_HOME/Library/Keychains/login.keychain-db" 2>/dev/null </dev/null)
+[[ -n $real_pw && $out == *$real_pw* ]] && finding "S2: LEAK: a volume password from the real login keychain is readable" || finding "S2: volume passwords in the real login keychain are not readable"
+run S3-lock           env HOME=$ch security lock-keychain $CKC
+out=$(T 60 zsh $A close sp-a 2>&1); print -r -- "[S3-close] rc=$? ${out//$'\n'/ }"
+inside S3-find-locked "security find-generic-password -s 'Claude Code-credentials' -a runner -w"
+finding "S3: after lock + remount, find inside: rc=$? ('$REPLY')"
+sec_stdin S3-unlock   $ch "unlock-keychain -p pw123 $CKC"
+s3=$?
+inside S3-find        "security find-generic-password -s 'Claude Code-credentials' -a runner -w"
+finding "S3: unlock via stdin rc=$s3 -> find inside '$REPLY'"
+inside S4-https       "curl -fsS -m 15 -o /dev/null https://example.com && echo https-ok"
+state at-end
 
 print -r -- ""
 print -r -- "spike done"
