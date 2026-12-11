@@ -1352,8 +1352,8 @@ scrub_names() {   # -> names of exported variables to remove, one per line
       # code that runs by itself, and helpers that live outside the sandbox
       DYLD_*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|BASH_ENV|ENV|RUBYOPT|RUBYLIB|PERL5OPT|PERL5DB|PERL5LIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS) ;;
       GIT_ASKPASS|SSH_ASKPASS|SUDO_ASKPASS|VSCODE_GIT_*|GIT_CONFIG_*|GIT_SSH|GIT_SSH_COMMAND|GIT_EXEC_PATH|GIT_PROXY_COMMAND|GIT_EXTERNAL_DIFF) ;;
-      # whatever the name: an address with user and password in it
-      *) [[ ${(P)v} =~ '://[^/@[:space:]]+:[^/@[:space:]]+@' ]] || continue ;;
+      # whatever the name: an address with a user, token or password in it
+      *) [[ ${(P)v} =~ '://[^/@[:space:]]+@' || ${(L)${(P)v}} =~ '[?&]([a-z_]*token|[a-z_]*key|password|secret|sig|signature)=' ]] || continue ;;
     esac
     print -r -- $v
   done
