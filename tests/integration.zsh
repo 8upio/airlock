@@ -165,7 +165,9 @@ prof=$(zsh $A profile ci-b 2>/dev/null)
 [[ -n $prof && $prof != *"$HOME/Library/Keychains"* ]] && ok "isolate keychain removes the login keychain from the profile" || bad "isolate keychain removes the login keychain from the profile"
 expect "the client keychain is back after share and isolate" yes "security default-keychain | grep -F $rb/.airlock/home/Library/Keychains/airlock.keychain-db" ci-b
 out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 2>/dev/null)
-[[ $out == *reached* ]] && xfail "F6: unrestricted network access (step 4)" || ok "F6: no direct network access"
+if [[ $out == *reached* ]]; then xfail "F6: unrestricted network access (step 4)"
+elif curl -fsS -m 10 -o /dev/null https://example.com 2>/dev/null; then ok "F6: no direct network access"
+else xfail "F6: unrestricted network access (step 4); not checked this time, example.com was unreachable from the runner too"; fi
 
 print "== shell and commands"
 out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
@@ -209,6 +211,7 @@ out=$(T 60 zsh $A scan ci-a 2>&1 </dev/null)
   && ok "a link out of the volume is reported with its target and not read" || bad "a link out of the volume is reported with its target and not read: ${${out//$'\n'/ }[1,400]}"
 out=$(inside "$scan_in" 2>&1); rc=$?
 [[ $rc != 0 && $out == *new*.envrc* ]] && ok "al scan inside the workspace shows the same files as new" || bad "al scan inside the workspace shows the same files as new (rc=$rc: ${${out//$'\n'/ }[1,300]})"
+rm -f -- $rs/.mcp.json      # a link out of the repo can never be approved; the rest can
 expect "the workspace cannot write its copy of the approvals"   no "echo x >> $ra/.airlock/zsh/scan-approved"
 expect "the workspace cannot replace the scanner it is shown"   no "echo x >> $ra/.airlock/zsh/scan.zsh"
 T 60 zsh $A scan ci-a approve </dev/null >/dev/null 2>&1 && bad "approving without a terminal needs -y" || ok "approving without a terminal needs -y"

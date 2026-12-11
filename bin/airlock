@@ -766,7 +766,8 @@ scan_snapshot() {   # client -> copy of the approvals for `al scan` inside
 
 scan_collect() {   # client -> status lines (status, sha, key, kind, detail)
   local name=$1 src="${AIRLOCK_SELF:h:h}/share/scan.zsh"
-  kc_run $name /usr/bin/env AIRLOCK_ROOT=$(mount_of $name) /bin/zsh -fc "$(<$src)"$'\n''_al_scan_raw full' </dev/null \
+  local root=$(mount_of $name)
+  kc_run $name /usr/bin/env AIRLOCK_ROOT=$root GIT_CONFIG_GLOBAL=$root/.airlock/gitconfig /bin/zsh -fc "$(<$src)"$'\n''_al_scan_raw full' </dev/null \
     | _al_scan_status "$(scan_state $name)"
 }
 

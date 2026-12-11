@@ -25,9 +25,11 @@ _al_scan_raw() {
   local -a tkey ttext tkind tdet     # hashed by a text (link target, setting, matching lines)
   local -a okey okind osha odet      # no hash
   local -a pkgs                      # package.json candidates
-  local r f g key kind det txt hp
+  local r f g key kind det txt hp hd res gtxt= k v n
   local -a cand more small
 
+  f=${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}
+  [[ -f $f ]] && gtxt=$(<$f) 2>/dev/null
   for r in $repos; do
     [[ -d $r ]] || continue
     cand=($r/.envrc $r/.mcp.json $r/.claude/settings.json $r/.claude/settings.local.json $r/.vscode/tasks.json)
@@ -41,22 +43,28 @@ _al_scan_raw() {
         [[ ${g:t} == package.json ]] && more+=($r/$g) || cand+=($r/$g)
       done
     fi
-    pkgs+=(${(u)more})
+    pkgs+=($more)
 
     # hooks git runs by itself; .git may be a file (worktree), then there are none here
     [[ -d $r/.git/hooks ]] && cand+=($r/.git/hooks/*~*.sample(N^/))
-    if [[ -f $r/.git/config && ! -L $r/.git/config ]]; then
-      txt=$(<$r/.git/config) 2>/dev/null
-      if [[ $txt == (#ib)*hookspath[[:space:]]#=[[:space:]]#([^$nl]##)* ]]; then
-        hp=${${match[1]}%%[[:space:]]#}
+    # core.hooksPath moves them elsewhere (husky). git itself says where: the
+    # setting can sit in an included file or in the client's global gitconfig.
+    # Without the word in either config there is nothing to ask (saves a fork).
+    txt=
+    [[ -f $r/.git/config && ! -L $r/.git/config ]] && txt=$(<$r/.git/config) 2>/dev/null
+    if [[ ! -d $r/.git || -L $r/.git/config || $gtxt$txt == (#i)*(hookspath|include)* ]]; then
+      hp=$(git -c core.fsmonitor=false -C $r config --type=path --get core.hooksPath 2>/dev/null)
+      if [[ -n $hp ]]; then
         tkey+=("${r#$base/}/.git/config#hooksPath"); ttext+=("$hp"); tkind+=("git hooks path"); tdet+=("$hp")
-        [[ $hp != (/|\~)* && $hp != *..* && -d $r/$hp ]] && cand+=($r/$hp/*(N^/))
+        [[ $hp == /* ]] && hd=$hp || hd=$r/$hp
+        [[ -d $hd ]] && cand+=($hd/*(N^/))
       fi
     fi
 
     for f in ${(u)cand}; do
       [[ -e $f || -L $f ]] || continue
       key=${f#$base/}
+      [[ $key == /* ]] && key="${r#$base/}/.git/config#hooksPath:$f"     # a hooks path outside the repo
       case $key in
         */.envrc)                 kind="direnv" ;;
         */.mcp.json)              kind="MCP servers" ;;
@@ -67,8 +75,15 @@ _al_scan_raw() {
       if [[ $key == *[[:cntrl:]\\]* ]]; then
         okey+=("${key//[[:cntrl:]]/?}"); okind+=("$kind"); osha+=(-); odet+=("unusual file name, look at it by hand")
       elif [[ -L $f ]]; then
-        # never read through a link: it may point outside the repo
-        tkey+=("$key"); ttext+=("symlink -> $(readlink $f 2>/dev/null)"); tkind+=("$kind"); tdet+=("symlink to $(readlink $f 2>/dev/null)")
+        # A link inside the repo is compared by the content behind it (or the
+        # target could change unnoticed). Anything else is never read and can
+        # never be approved: it may point outside the repo.
+        res=${f:A}
+        if [[ -f $res && $res == ${r:A}/* && $res != *[[:cntrl:]\\]* ]]; then
+          fkey+=("$key"); fpath+=("$res"); fkind+=("$kind"); fdet+=("symlink to $(readlink $f 2>/dev/null)")
+        else
+          okey+=("$key"); okind+=("$kind"); osha+=(-); odet+=("symlink to $(readlink $f 2>/dev/null), outside the repo: cannot be approved")
+        fi
       elif [[ -f $f ]]; then
         det=
         small=($f(N.Lk-512))
@@ -90,26 +105,44 @@ _al_scan_raw() {
     done
   done
 
-  # package.json: only the lifecycle scripts count, not every dependency bump
-  local -a reg=()
-  for f in $pkgs; do [[ -f $f && ! -L $f && $f != *[[:cntrl:]\\]* ]] && reg+=($f); done
-  if (( ${#reg} )); then
-    local -A lines
-    local line
-    for line in ${(f)"$(grep -E --null -H '"(preinstall|install|postinstall|prepare)"[[:space:]]*:' -- $reg 2>/dev/null)"}; do
-      [[ $line == *$nul* ]] || continue
-      f=${line%%$nul*}; txt=${line#*$nul}
-      txt=${${txt##[[:space:]]#}%%[[:space:],]#}
-      lines[$f]+="${lines[$f]:+$nl}$txt"
+  # package.json: the scripts npm runs by itself on install. Read as JSON
+  # (plutil), not by matching text: a key can be written with \u escapes or sit
+  # on another line than its value. Whenever that reading is not certain, the
+  # whole file is compared instead.
+  local -a life=(preinstall install postinstall prepublish preprepare prepare postprepare) found
+  local whole pairs
+  for f in ${(u)pkgs}; do
+    [[ -f $f && ! -L $f && $f != *[[:cntrl:]\\]* ]] || continue
+    small=($f(N.Lk-1024))
+    (( ${#small} )) || { fkey+=("${f#$base/}"); fpath+=("$f"); fkind+=("package.json"); fdet+=("too large to read the scripts, whole file compared"); continue }
+    txt=$(<$f) 2>/dev/null
+    found=() whole= pairs=
+    for k in $life; do
+      v=${txt//\"$k\"/}; n=$(( (${#txt} - ${#v}) / (${#k} + 2) ))
+      (( n )) && found+=($k)
+      (( n > 1 )) && whole="\"$k\" appears more than once"
     done
-    for f in ${(ok)lines}; do
-      tkey+=("${f#$base/}#scripts"); ttext+=("${lines[$f]}"); tkind+=("npm lifecycle scripts"); tdet+=("${lines[$f]//$nl/ · }")
-    done
-  fi
+    [[ $txt == *\\u* ]] && found=($life)
+    (( ${#found} )) || continue
+    if [[ -z $whole ]]; then
+      if [[ ! -x /usr/bin/plutil ]]; then whole="no JSON reader here"
+      else
+        for k in $found; do
+          v=$(/usr/bin/plutil -extract scripts.$k raw -o - -- $f 2>/dev/null) && pairs+="${pairs:+$nl}$k: $v"
+        done
+        [[ -z $pairs ]] && ! /usr/bin/plutil -convert json -o /dev/null -- $f &>/dev/null && whole="not valid JSON"
+      fi
+    fi
+    if [[ -n $whole ]]; then
+      fkey+=("${f#$base/}"); fpath+=("$f"); fkind+=("package.json"); fdet+=("$whole, whole file compared")
+    elif [[ -n $pairs ]]; then
+      tkey+=("${f#$base/}#scripts"); ttext+=("$pairs"); tkind+=("npm lifecycle scripts"); tdet+=("${pairs//$nl/ · }")
+    fi
+  done
 
   # one shasum for everything
   local -A sum
-  local tmp= i
+  local tmp= i line
   if (( ${#tkey} )); then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/airlock-scan.XXXXXX") || return 1
     for (( i = 1; i <= ${#tkey}; i++ )); do print -rn -- "${ttext[i]}" >$tmp/$i; done

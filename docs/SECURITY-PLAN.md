@@ -67,10 +67,10 @@ Confirmed on a real Mac: a session with Claude Code and `gh` inside a workspace 
 - `al scan`, run automatically after `al clone` and summarized in the banner.
 - Reports: `.claude/settings*.json` (hooks, permissions, `env`, `apiKeyHelper`, status line), `.mcp.json`, `CLAUDE.md`/`AGENTS.md` (presence only), `.envrc`, non-sample files in `.git/hooks`, `core.hooksPath` and the hooks there, `.vscode/tasks.json`, lifecycle scripts in `package.json`.
 - Approvals: `airlock scan <client> approve [repo...]` in a normal terminal records a hash per file in `~/.config/airlock/state/<client>.scan`. The workspace gets a read-only copy (`.airlock/zsh/scan-approved`), so `al scan` can tell new, changed and approved apart but cannot approve.
-- The host never reads repo files itself: the collecting part runs inside the client's sandbox and the host checks every line of its output (real sha256 or not approvable, control characters removed). Links are reported with their target and not followed.
+- The host never reads repo files itself: the collecting part runs inside the client's sandbox and the host checks every line of its output (real sha256 or not approvable, control characters removed). A link inside its repo is compared by the content behind it; a link that points out of the repo is never read and can never be approved. `core.hooksPath` comes from git itself (included files and the client's global gitconfig count), `package.json` scripts are read as JSON, and where that reading is not certain the whole file is compared.
 - This is a warning layer. The containment is the sandbox and the proxy.
 
-Verified by `tests/scan.zsh` (32 checks, no sandbox needed) and `tests/integration.zsh` (10 checks for the parts that need the sandbox).
+Verified by `tests/scan.zsh` (47 checks, no sandbox needed) and `tests/integration.zsh` (10 checks for the parts that need the sandbox).
 
 Not covered: files ignored by git below the top of a repo; `Makefile` targets called from hooks (the hook itself is reported); other package managers' install scripts (`setup.py`, `build.rs`, `Gemfile`); settings a workspace writes into its own home (`.airlock/home`, `.airlock/gitconfig`), which are the client's own space.
 

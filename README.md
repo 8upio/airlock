@@ -277,7 +277,7 @@ A cloned repo can bring files that run code or steer an agent without you asking
 
 Look at the files, then approve them **outside** the workspace, in a normal terminal: `airlock scan acme approve` (or `… approve api` for one repo). airlock records a hash per file in `~/.config/airlock/state/`, where the workspace cannot reach it. If an approved file changes later, by a `git pull` or by an agent, it shows as `changed`.
 
-This is a warning, not a lock: nothing stops you from working in a repo with unapproved files. What contains the damage is the sandbox. Limits: files ignored by git are only found at the top of a repo and in `.git/hooks`; the banner looks at the top of each repo only; for `package.json` only the lifecycle scripts are compared.
+This is a warning, not a lock: nothing stops you from working in a repo with unapproved files. What contains the damage is the sandbox. A link that points out of its repo is reported but never read, and cannot be approved. Limits: files ignored by git are only found at the top of a repo and in the hooks folders; the banner looks at the top of each repo only; for `package.json` only the lifecycle scripts are compared (the whole file if it cannot be read as plain JSON).
 
 ## Limits (v0.1)
 
