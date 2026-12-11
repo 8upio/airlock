@@ -222,9 +222,9 @@ Tested on macOS in CI (`tests/integration.zsh`); the full plan and the known gap
 - read the clipboard, unless you run `airlock share <client> clipboard`
 - open your login keychain: each workspace has its own keychain inside its volume (see [Keychain per client](#keychain-per-client))
 
-- connect to Unix sockets in your home (Docker, password-manager and gpg agents) or to the ssh-agent of your login session, unless you share that tool
+- connect to a Unix socket outside its volume: Docker, password-manager, gpg and ssh agents, a tmux server or a database that runs outside. Sharing a tool opens that tool's sockets; `airlock net <client> socket <path>` opens a single one
 - approve the files the [repository scan](#repository-scan) reports: approvals are kept outside the workspace
-- with a [network mode](#network) set: connect anywhere except through airlock's proxy, look up names, reach local ports you did not list, or change its own list of hosts
+- with a [network mode](#network) set: connect anywhere except through airlock's proxy, look up names, reach local ports you did not list, hand a URL to your browser with `open`, or change its own list of hosts
 
 Without a network mode (the default for now) the network is open.
 
@@ -307,6 +307,7 @@ airlock net acme allow git.example.com:22 '*.example.com' db.example.com:5432
 airlock net acme deny registry.npmjs.org  # a deny wins, also over the defaults
 airlock net acme remove api.example.com
 airlock net acme port 3000                # a local port the workspace may reach (dev server, database)
+airlock net acme socket /tmp/mysql.sock   # a Unix socket outside the workspace (works in every mode)
 airlock net acme log                      # what passed and what was refused
 airlock net acme watch                    # mode ask: decide here (a, o, d)
 ```
@@ -324,6 +325,8 @@ What it does not do:
 - An allowed host can also receive data: a gist on github.com, a prompt to the Claude API, a package upload. A wildcard such as `*.amazonaws.com` allows every bucket there is. The list narrows where data can go; it does not inspect what goes there.
 - The proxy does not open TLS. It sees host and port, nothing else.
 - Programs that ignore the proxy variables and are not `ssh` cannot connect: raw database connections to other machines, UDP, ping. `.airlock/bin/airlock-proxy connect <host> <port>` gives such a program a pipe through the proxy, if it can use one.
+- `open <url>` does not work inside: it would hand the address to your browser, which is not behind the proxy. Logins that want to open a browser print the URL instead; copy it.
+- Other system services stay reachable until the strict profile (step 5 of the security plan). A program that finds one willing to fetch a URL for it gets around the proxy.
 - A proxy of your own (`HTTPS_PROXY` in `secrets.env`, a company proxy) is not chained yet.
 - A per-host `ProxyCommand` or `ProxyJump` in the client's ssh config is replaced by the way through the proxy.
 
@@ -332,7 +335,7 @@ What it does not do:
 ## Limits (v0.1)
 
 - **The network is open until you set a network mode** (`airlock net <client> mode log`, see [Network](#network)). Until then code in the sandbox can send whatever it can read in the client volume anywhere.
-- **Other Mach services stay reachable.** The profile still allows everything by default; a strict profile is step 5 of the security plan. Unix sockets under your home (1Password, Docker) are not reachable from inside; sockets under `/tmp` are.
+- **Other Mach services stay reachable.** The profile still allows everything by default; a strict profile is step 5 of the security plan. Unix sockets outside the client volume are not reachable from inside (1Password, Docker, tmux), unless the tool is shared or the socket is listed. A database you run on your Mac with a socket in `/tmp` needs `airlock net <client> socket <path>`; tmux inside a workspace gets its socket in the volume (`TMUX_TMPDIR`). With `chrome` shared, the sockets in your real temp directory are reachable too.
 - **Apps with their own keychain access group** (signed apps using the data protection keychain) do not use the per-client keychain file. Command-line tools do.
 - **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
 - **Toolchains in your real home are read-only.** Claude's auto-updater is switched off inside (`DISABLE_AUTOUPDATER=1`); run `claude update` outside. `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.

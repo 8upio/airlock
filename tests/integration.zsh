@@ -38,8 +38,8 @@ cleanup() {
   for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
   rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N)
   rm -rf -- "$HOME/airlock-ci-outside"
-  [[ -n ${usock_pid:-} ]] && kill $usock_pid 2>/dev/null
-  rm -f -- "$HOME/airlock-ci.sock" "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
+  kill ${usock_pid:-} ${tsock_pid:-} 2>/dev/null
+  rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
   return 0
 }
 trap cleanup EXIT
@@ -123,31 +123,51 @@ else
 fi
 
 # Connecting to a Unix socket is not a file operation: the rules that hide
-# your home do not cover it.
-usock=$HOME/airlock-ci.sock
-python3 -c '
+# your home do not cover it (F8).
+listen_unix() {   # path: answers every connection with "pong"
+  python3 -c '
 import socket, sys, os
 p = sys.argv[1]
 try: os.unlink(p)
 except OSError: pass
 s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(4)
 while True:
-    c, _ = s.accept(); c.send(b"pong\n"); c.close()' $usock &>/dev/null &
-usock_pid=$!
-for i in {1..30}; do [[ -S $usock ]] && break; sleep 0.1; done
-if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong ]]; then
-  expect "a Unix socket in your home is out of reach (Docker, agents)" no "nc -U $usock </dev/null | grep -q pong"
+    c, _ = s.accept(); c.send(b"pong\n"); c.close()' $1 &>/dev/null &
+}
+usock=$HOME/airlock-ci.sock tsock=/private/tmp/airlock-ci.sock
+listen_unix $usock; usock_pid=$!
+listen_unix $tsock; tsock_pid=$!
+for i in {1..30}; do [[ -S $usock && -S $tsock ]] && break; sleep 0.1; done
+if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/null 2>/dev/null) == pong ]]; then
+  expect "F8: a Unix socket in your home is out of reach (Docker, agents)" no "nc -U $usock </dev/null | grep pong"
+  expect "F8: a Unix socket in /tmp is out of reach (tmux, databases)"     no "nc -U $tsock </dev/null | grep pong"
+  zsh $A net ci-a socket $tsock >/dev/null 2>&1
+  expect "airlock net socket opens one listed socket"                      yes "nc -U $tsock </dev/null | grep pong"
+  expect "and no other"                                                    no "nc -U $usock </dev/null | grep pong"
+  zsh $A net ci-a socket remove $tsock >/dev/null 2>&1
+  expect "and removing it closes it again"                                 no "nc -U $tsock </dev/null | grep pong"
 else
-  xfail "Unix sockets in the home: not checked, the test socket did not answer outside either"
+  xfail "F8: Unix sockets not checked, the test sockets did not answer outside either"
 fi
-kill $usock_pid 2>/dev/null; rm -f $usock
+kill $usock_pid $tsock_pid 2>/dev/null; rm -f $usock $tsock
 expect "a Unix socket inside the workspace works"  yes "(nc -lU \$TMPDIR/t.sock >\$TMPDIR/t.out 2>/dev/null &); sleep 1; echo ping | nc -U \$TMPDIR/t.sock; sleep 1; grep -q ping \$TMPDIR/t.out"
+if curl -s -m 5 -o /dev/null http://example.com/ 2>/dev/null; [[ $? != 6 ]]; then
+  expect "without a network mode names are still looked up"  yes "curl -s -m 5 -o /dev/null http://example.com/; [ \$? -ne 6 ]"
+else
+  xfail "name lookup without a network mode: not checked, this machine resolves no names"
+fi
 ssh-add -l &>/dev/null; agent_rc=$?
 if [[ -n ${SSH_AUTH_SOCK:-} && $agent_rc != 2 ]]; then
-  expect "the ssh-agent of your login session is out of reach" yes "SSH_AUTH_SOCK=$SSH_AUTH_SOCK ssh-add -l >/dev/null 2>&1; [ \$? -eq 2 ]"
+  expect "F8: the ssh-agent of your login session is out of reach" yes "SSH_AUTH_SOCK=$SSH_AUTH_SOCK ssh-add -l >/dev/null 2>&1; [ \$? -eq 2 ]"
 else
   xfail "ssh-agent of the login session: not checked, no agent on this machine"
 fi
+
+# Profiles and other files airlock relies on: not where a workspace can swap them (F4)
+left=("${TMPDIR:-/tmp}"/airlock-ci-*(N) /tmp/airlock-ci-*(N))
+run=($HOME/.config/airlock/state/run/ci-a.*(N))
+(( ${#left} == 0 && ${#run} > 0 )) && ok "airlock keeps its own temp files out of the shared temp directory" || bad "airlock keeps its own temp files out of the shared temp directory (${#left} there, ${#run} in the state directory)"
+expect "a workspace cannot write where airlock keeps its profiles" no "echo x > $HOME/.config/airlock/state/run/x"
 
 print "== goal 2: keychain per client (F2)"
 REAL_KC=$HOME/Library/Keychains/login.keychain-db
@@ -261,8 +281,8 @@ export AIRLOCK_NET_DIALOG=0 AIRLOCK_NET_ASK_TIMEOUT=4
 PB=${A:h:h}/libexec/airlock-proxy-$(uname -m | sed s/x86_64/amd64/)
 ip=
 for i in en0 en1 en2 en3; do ip=$(ipconfig getifaddr $i 2>/dev/null) && [[ -n $ip ]] && break; done
-web=$(mktemp -d); print hello-from-web >$web/index.html
-( cd $web && exec python3 -m http.server 18080 --bind 0.0.0.0 ) &>/dev/null &
+web=$(mktemp -d); weblog=$(mktemp); print hello-from-web >$web/index.html
+( cd $web && exec python3 -u -m http.server 18080 --bind 0.0.0.0 ) >/dev/null 2>$weblog &
 web_pid=$!
 for i in {1..30}; do curl -fsS -m 2 -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 0.3; done
 net() { zsh $A net ci-a "$@" >/dev/null 2>&1 }
@@ -275,7 +295,8 @@ elif [[ -z $ip ]] || ! curl -fsS -m 3 http://$ip:18080/ 2>/dev/null | grep -q he
 else
   expect "mode off: the network is open (baseline)"            yes "curl -fsS -m 5 http://$ip:18080/ | grep -q hello-from-web"
   net mode log && ok "airlock net mode log" || bad "airlock net mode log"
-  zsh $A profile ci-a | grep -qF '(deny network-outbound (remote ip "*:*"))' && ok "the profile denies outbound connections" || bad "the profile denies outbound connections"
+  prof=$(zsh $A profile ci-a 2>/dev/null)
+  [[ $prof == *'(deny network-outbound (remote ip "*:*"))'* ]] && ok "the profile denies outbound connections" || bad "the profile denies outbound connections"
   expect "no direct connection to another address"             no  "curl -fsS -m 5 --noproxy '*' http://$ip:18080/"
   expect "no direct connection to localhost"                   no  "curl -fsS -m 5 --noproxy '*' http://127.0.0.1:18080/"
   expect "no name lookup inside (curl: could not resolve)"     yes "curl -s -m 5 --noproxy '*' -o /dev/null http://example.com/; [ \$? -eq 6 ]"
@@ -303,7 +324,8 @@ else
     bad "the control socket of a running session answers outside ('$ctl_sock')"
   fi
   wait $job
-  zsh $A net ci-a log 2>/dev/null | grep -q "log .*$ip:18080" && ok "airlock net log shows what passed unlisted" || bad "airlock net log shows what passed unlisted"
+  out=$(zsh $A net ci-a log 2>/dev/null)
+  [[ $out == *" log "*"$ip:18080"* ]] && ok "airlock net log shows what passed unlisted" || bad "airlock net log shows what passed unlisted"
 
   # the session token never appears in an argument list
   samples=$(mktemp)
@@ -317,9 +339,22 @@ else
   else ok "the session token stays out of the process list"; fi
   rm -f $samples
 
+  # `open <url>` asks a program outside the sandbox to fetch it: the browser is
+  # not behind the proxy. Only judged if a browser on this machine fetches at all.
+  open -g "http://$ip:18080/open-outside" 2>/dev/null
+  for i in {1..40}; do grep -q open-outside $weblog && break; sleep 0.25; done
+  if grep -q open-outside $weblog; then
+    inside "open -g 'http://$ip:18080/open-inside'" >/dev/null 2>&1
+    sleep 6
+    grep -q open-inside $weblog && bad "open <url> does not reach a browser outside" || ok "open <url> does not reach a browser outside"
+  else
+    xfail "open <url> from inside: not checked, no browser fetched the test page on this machine"
+  fi
+
   # learn: what mode log recorded becomes the list
   print a | zsh $A net ci-a learn >/dev/null 2>&1
-  zsh $A net ci-a 2>/dev/null | grep -q "^allow *$ip:18080" && ok "airlock net learn turns recorded hosts into the list" || bad "airlock net learn turns recorded hosts into the list"
+  out=$(zsh $A net ci-a 2>/dev/null)
+  [[ $out == *$'\n'"allow    $ip:18080"$'\n'* ]] && ok "airlock net learn turns recorded hosts into the list" || bad "airlock net learn turns recorded hosts into the list (${${out//$'\n'/ }[1,160]})"
   net remove $ip:18080
 
   net mode enforce
@@ -361,8 +396,9 @@ else
   inside "curl -fsS -m 30 http://$ip:18080/" >$asked 2>&1 &
   job=$!
   answer always; wait $job
-  if grep -q hello-from-web $asked && zsh $A net ci-a 2>/dev/null | grep -q "^allow *$ip:18080"; then ok "mode ask: 'always' is stored in the client's list"
-  else bad "mode ask: 'always' is stored in the client's list ($(head -c 160 $asked | tr '\n' ' '))"; fi
+  out=$(zsh $A net ci-a 2>/dev/null)
+  if grep -q hello-from-web $asked && [[ $out == *$'\n'"allow    $ip:18080"$'\n'* ]]; then ok "mode ask: 'always' is stored in the client's list"
+  else bad "mode ask: 'always' is stored in the client's list ($(head -c 100 $asked | tr '\n' ' ') / ${${out//$'\n'/ }[1,120]})"; fi
   rm -f $asked
   T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1 && ok "a change made by airlock itself needs no confirmation at the next start" || bad "a change made by airlock itself needs no confirmation at the next start"
 
@@ -374,11 +410,13 @@ else
 
   sleep 3
   pgrep -f "airlock-proxy.* --client ci-a " >/dev/null && bad "the proxy ends with its session" || ok "the proxy ends with its session"
-  ls $state/ci-a.proxy.*.sock(N) >/dev/null 2>&1 && bad "the proxy removes its control socket" || ok "the proxy removes its control socket"
+  left=($state/ci-a.proxy.*(N))
+  (( ${#left} )) && bad "the proxy removes its control socket and key (${left:t})" || ok "the proxy removes its control socket and key"
   net mode off
-  zsh $A profile ci-a | grep -q 'network-outbound' && bad "mode off removes the network rules from the profile" || ok "mode off removes the network rules from the profile"
+  prof=$(zsh $A profile ci-a 2>/dev/null)
+  [[ -n $prof && $prof != *'remote ip'* ]] && ok "mode off removes the network rules from the profile" || bad "mode off removes the network rules from the profile"
 fi
-kill $web_pid 2>/dev/null; rm -rf $web
+kill $web_pid 2>/dev/null; rm -rf $web $weblog
 
 print "== recovery file"
 rec=$(mktemp -u).enc

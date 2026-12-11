@@ -26,7 +26,8 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 | F5 | The profile is `(allow default)`: clipboard, AppleEvents, signals to other processes, all Mach services and all network access are open. | 2, 3 |
 | F6 | **Closed per client since step 4, once a network mode is set (`airlock net`).** No network control at all. | 3 |
 | F7 | **Reported since step 3 (`airlock scan`), not blocked.** A cloned repository can bring Claude hooks, MCP servers, `.envrc`, git hooks and install scripts that run without review. | 2, 3 |
-| F8 | **Found by test during step 4, fixed there.** Connecting to a Unix socket is a network operation, which the file rules do not cover: a workspace could reach every socket in your home (Docker, password-manager and gpg agents) and, with `ssh` isolated, still the ssh-agent of your login session under `/var/run`. | 1, 2 |
+| F8 | **Found by test during step 4, fixed there.** Connecting to a Unix socket is a network operation, which the file rules do not cover: a workspace could reach every socket of your session: Docker, password-manager and gpg agents in your home, the ssh-agent under `/var/run` even with `ssh` isolated, a tmux server in `/tmp` (a shell outside the sandbox). | 1, 2 |
+| F9 | **Found by review during step 4, fixed there.** airlock wrote the Seatbelt profile of a session, the proxy's start line, the list of release signers and downloaded updates into `$TMPDIR`, where every workspace can write (F4). A workspace that wins the race replaces the profile of the next session. | 1, 4 |
 
 ## Plan
 
@@ -104,13 +105,17 @@ A mode that is missing where one is expected, or misspelled, is read as `enforce
 
 **Storage.** `<client>/.airlock/network` (the list) and `.airlock/net.log` (what passed and what was refused; host names are client data, so the log stays in the encrypted volume). Both read-only inside the sandbox. A list changed without airlock is shown and must be confirmed at the next start (step 1).
 
-**F8, fixed on the way.** `(deny network-outbound (subpath "/Users") (subpath "/Volumes"))`, with the client volume and the paths of shared tools allowed back, and the launchd ssh-agent socket denied while `ssh` is isolated.
+**F8, fixed on the way, in every mode.** `(deny network-outbound (subpath "/"))` closes all Unix sockets. Allowed back: the client volume, the paths of shared tools, the system log, the ssh-agent while `ssh` is shared, the real temp directory while `chrome` is shared, single sockets listed with `airlock net <client> socket <path>`, and the name-lookup socket while the network mode is `off`. `TMUX_TMPDIR` points into the volume.
+
+**F9, fixed on the way.** Those files now live in `~/.config/airlock/state/run` (`priv_tmp`), which no sandbox can read or write; `get.sh` unpacks under `~/.cache/airlock`.
+
+**Other programs as a way out.** `open <url>` hands an address to the browser outside. In a network mode the profile denies the LaunchServices and URL-session services (`com.apple.coreservices.launchservicesd`, `com.apple.lsd.*`, `com.apple.nsurlsessiond`). This is a list of known doors, not a closed wall: the wall is step 5.
 
 **Distribution.** The package carries the binary for arm64 and amd64, built in the release workflow with a pinned Go toolchain and fixed flags. `scripts/release` builds it again from the tagged source and refuses to sign unless the bytes are identical, so the release signature covers a binary that provably comes from the source. No Developer ID is needed: the package is fetched with curl (no quarantine flag) and the linker's ad-hoc signature is enough to run.
 
-Verified by `go test` in `proxy/` (list and modes, token, CONNECT and HTTP, ask queue, control socket key, local addresses, log file not followed through a link) and by `tests/integration.zsh` on a GitHub macOS runner (NETCOUNT checks for the parts that need the sandbox, plus 3 for Unix sockets).
+Verified by `go test` in `proxy/` (list and modes, token, CONNECT and HTTP, ask queue, control socket key, local addresses, log file not followed through a link) and by `tests/integration.zsh` on a GitHub macOS runner (NETCOUNT checks for the parts that need the sandbox, plus SOCKCOUNT for Unix sockets and temp files).
 
-**Limits, stated plainly.** A host allowlist does not stop data leaving through an allowed host (a gist on github.com, a prompt to the Anthropic API). Wildcards (`*.amazonaws.com`) widen that. Tools that ignore proxy variables stop working until they are configured. Not covered: Unix sockets under `/tmp` and `/var` other than the ssh-agent (step 5, with F4); an upstream proxy of your own; the watch view and the dialog have not been used on a real Mac yet, only their queue is tested.
+**Limits, stated plainly.** A host allowlist does not stop data leaving through an allowed host (a gist on github.com, a prompt to the Anthropic API). Wildcards (`*.amazonaws.com`) widen that. Tools that ignore proxy variables stop working until they are configured. Not covered: Mach services other than the three named above (step 5); an upstream proxy of your own; the watch view and the dialog have not been used on a real Mac yet, only their queue is tested.
 
 ### Step 5: deny by default
 

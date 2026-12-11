@@ -71,7 +71,7 @@ _airlock() {
       case $CURRENT in
         3) _airlock_clients ;;
         4) local -a n=('list:mode and list' 'mode:off, log, ask or enforce' 'allow:allow a host' 'deny:refuse a host'
-             'remove:take a host off the list' 'port:local port the workspace may reach' 'log:what was allowed and refused'
+             'remove:take a host off the list' 'port:local port the workspace may reach' 'socket:Unix socket outside the workspace it may reach' 'log:what was allowed and refused'
              'learn:turn the recorded hosts into a list' 'watch:decide on waiting connections')
            _describe -t net 'net command' n ;;
         5) case ${words[4]} in

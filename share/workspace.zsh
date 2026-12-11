@@ -195,7 +195,7 @@ airlock() {
       if [[ ${AIRLOCK_NET:-off} == off ]]; then
         print "         the network is open. Outside: airlock net $AIRLOCK mode log"; return 0
       fi
-      [[ -r $nf ]] && awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny" || $1 == "port") && NF == 2 { printf "%-8s %s\n", $1, $2 }' $nf
+      [[ -r $nf ]] && awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny" || $1 == "port" || $1 == "socket") && NF == 2 { printf "%-8s %s\n", $1, $2 }' $nf
       [[ -r $nd ]] && awk '{ sub(/#.*/, "") } $1 == "allow" && NF == 2 { printf "%-8s %-32s (for every client)\n", $1, $2 }' $nd
       if [[ -r $nl ]]; then
         local -a blocked=(${(f)"$(LC_ALL=C tr -d '\000-\010\013-\037\177' <$nl | awk -F'\t' '$2 == "deny" || $2 == "ask-deny" || $2 == "local" { n[$3]++; last[$3] = $1 } END { for (t in n) printf "%s  %-40s %d times\n", last[t], t, n[t] }' | sort | tail -n 15)"})

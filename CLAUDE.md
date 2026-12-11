@@ -51,8 +51,9 @@ zsh tests/integration.zsh
 ### Invariants to keep
 
 - **Seatbelt operation names must match**: a rule naming a specific operation beats a wildcard regardless of order (`file-read-data` beats `file-read*`). Every `allow` that re-opens a denied path must name the same operations as the deny. The CI smoke test greps for the exact deny line.
-- **Seatbelt rule order matters for network rules**: the path rule for mDNSResponder must come before the ip rules, or the allow for the proxy port stops working. Change that block only with the macOS runner as judge.
-- File rules do not cover Unix sockets: connecting is `network-outbound`. A new socket airlock creates outside the sandbox belongs under `/Users` (denied for workspaces) and, if it takes commands, needs a key as the proxy's control socket has.
+- **Seatbelt rule order matters for network rules**: path rules on `network-outbound` (the Unix-socket block) must come before the ip rules, or the allow for the proxy port stops working. Change that block only with the macOS runner as judge.
+- File rules do not cover Unix sockets: connecting is `network-outbound`, denied for every path and allowed back one by one in `gen_profile`. A socket of airlock's own that takes commands also needs a key, as the proxy's control socket has.
+- Never use `mktemp` in `$TMPDIR` or `/tmp` for anything airlock reads again outside the sandbox (profiles, start lines, signer lists, downloads): every workspace can write there. Use `priv_tmp`.
 - The proxy must never connect to this Mac's own addresses except on ports the client lists (`localRefused` in `proxy.go`): it runs outside the sandbox.
 - `sb_path` also emits the resolved (`:A`) path when it differs, since Seatbelt matches real paths.
 - A workspace must not be able to widen its own permissions: anything airlock reads **outside** the sandbox on the next start stays read-only inside it. New writable paths under `.airlock/` need a reason and a test.

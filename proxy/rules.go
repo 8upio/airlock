@@ -180,6 +180,7 @@ func (rs *ruleSet) parse(in io.Reader, defaults bool) []error {
 			} else {
 				errs = append(errs, fmt.Errorf("line %d: bad port %q", n, f[1]))
 			}
+		case "socket": // a Unix socket for the Seatbelt profile; airlock reads it
 		default:
 			errs = append(errs, fmt.Errorf("line %d: unknown word %q", n, f[0]))
 		}

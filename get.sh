@@ -28,7 +28,10 @@ die()  { print -ru2 -- "airlock: $*"; exit 1 }
 
 [[ $(uname -s) == Darwin ]] || die "airlock runs on macOS only"
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/airlock-get.XXXXXX")
+# Not in $TMPDIR: airlock workspaces that are open during an update can write
+# there and could swap the package between the checks and the install.
+mkdir -p "$HOME/.cache/airlock" && chmod 700 "$HOME/.cache/airlock"
+tmp=$(mktemp -d "$HOME/.cache/airlock/get.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 # ---- download: curl, gh as fallback ----
