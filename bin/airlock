@@ -767,6 +767,7 @@ sandbox_exec() {   # name cmd...
     AIRLOCK_BANNER=$AIRLOCK_BANNER
     AIRLOCK_TIME=$AIRLOCK_TIME
     AIRLOCK_IDLE_MIN=$AIRLOCK_IDLE_MIN
+    SHELL_SESSIONS_DISABLE=1     # Terminal.app would save sessions under ZDOTDIR, which is read-only inside
   )
   # Own temp dir per client. Claude in Chrome finds its bridge socket through
   # the real TMPDIR, so a workspace that shares chrome keeps it.
