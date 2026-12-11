@@ -1342,14 +1342,18 @@ scrub_names() {   # -> names of exported variables to remove, one per line
   local v
   for v in ${(ok)parameters[(R)*export*]}; do
     (( ${AIRLOCK_ENV_KEEP[(Ie)$v]} )) && continue
-    case $v in
+    # the address of this session's proxy, set by airlock itself just before
+    [[ -n ${NET_TOKEN:-} && ${(P)v} == *$NET_TOKEN* ]] && continue
+    case ${(U)v} in       # names in any case: npm_config__authToken, http_proxy ...
+      SSH_AUTH_SOCK) continue ;;      # a path; whether it is reachable is decided by the profile
       # credentials
-      *TOKEN*|*SECRET*|*PASSWORD*|*PASSWD*|*CREDENTIAL*|*API_KEY*|*APIKEY*|*ACCESS_KEY*|*PRIVATE_KEY*|*_KEY|*_DSN) ;;
-      AWS_*|KUBECONFIG|DATABASE_URL|DOCKER_AUTH_CONFIG|PGPASSFILE|NETRC) ;;
+      *TOKEN*|*SECRET*|*PASSWORD*|*PASSWD*|*PASSPHRASE*|*CREDENTIAL*|*AUTH*|*API_KEY*|*APIKEY*|*ACCESS_KEY*|*PRIVATE_KEY*|*_KEY|*_DSN|*_PAT|*_PASS) ;;
+      AWS_*|KUBECONFIG|DATABASE_URL|PGPASSFILE|NETRC|KRB5CCNAME) ;;
       # code that runs by itself, and helpers that live outside the sandbox
-      DYLD_*|LD_PRELOAD|NODE_OPTIONS|PYTHONSTARTUP|BASH_ENV|ENV|RUBYOPT|PERL5OPT|PERL5DB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS) ;;
-      GIT_ASKPASS|SSH_ASKPASS|SUDO_ASKPASS|VSCODE_GIT_*) ;;
-      *) continue ;;
+      DYLD_*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|BASH_ENV|ENV|RUBYOPT|RUBYLIB|PERL5OPT|PERL5DB|PERL5LIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS) ;;
+      GIT_ASKPASS|SSH_ASKPASS|SUDO_ASKPASS|VSCODE_GIT_*|GIT_CONFIG_*|GIT_SSH|GIT_SSH_COMMAND|GIT_EXEC_PATH|GIT_PROXY_COMMAND|GIT_EXTERNAL_DIFF) ;;
+      # whatever the name: an address with user and password in it
+      *) [[ ${(P)v} =~ '://[^/@[:space:]]+:[^/@[:space:]]+@' ]] || continue ;;
     esac
     print -r -- $v
   done
