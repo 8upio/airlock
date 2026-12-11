@@ -717,20 +717,34 @@ gen_profile() {
   # directory are writable for every workspace, and a link planted there would
   # turn "this socket" into "whatever the link points to". Seatbelt compares
   # the real path, so a link in place of a listed socket simply does not match.
+  local -a named=()      # single sockets allowed by name, outside the volume
   for p in ${(f)"$(net_sockets $name)"}; do
-    print -r -- "  (literal $(sb_quote $(sb_real $p)))   ; airlock net $name socket $p"
+    named+=("(literal $(sb_quote $(sb_real $p)))")
+    print -r -- "  $named[-1]   ; airlock net $name socket $p"
   done
   if [[ $(tool_mode ssh) != isolated && -n ${SSH_AUTH_SOCK:-} && $SSH_AUTH_SOCK == /* ]]; then
-    print -r -- "  (literal $(sb_quote $(sb_real $SSH_AUTH_SOCK)))   ; ssh is shared: your ssh-agent"
+    named+=("(literal $(sb_quote $(sb_real $SSH_AUTH_SOCK)))")
+    print -r -- "  $named[-1]   ; ssh is shared: your ssh-agent"
   fi
   if [[ $(tool_mode chrome) != isolated ]]; then
     print -r -- "  ; chrome is shared: the bridge of Claude in Chrome, and nothing else in the temp directories"
-    print -r -- "  (regex #\"^/private/tmp/claude-mcp-browser-bridge-[^/]+(/[^/]+)?\$\")"
-    [[ ${TMPDIR:-} == /* ]] && print -r -- "  (regex #\"^$(sb_regex $(sb_real ${TMPDIR%/}))/claude-mcp-browser-bridge-[^/]+(/[^/]+)?\$\")"
+    named+=("(regex #\"^/private/tmp/claude-mcp-browser-bridge-[^/]+(/[^/]+)?\$\")")
+    print -r -- "  $named[-1]"
+    if [[ ${TMPDIR:-} == /* ]]; then
+      named+=("(regex #\"^$(sb_regex $(sb_real ${TMPDIR%/}))/claude-mcp-browser-bridge-[^/]+(/[^/]+)?\$\")")
+      print -r -- "  $named[-1]"
+    fi
   fi
   # names are looked up through this socket; with a network mode the proxy does that
   [[ $(net_mode $name) == off ]] && print -r -- "  (literal \"/private/var/run/mDNSResponder\")"
   print -r -- ")"
+  if (( ${#named} )); then
+    # These names lie where a workspace can write. It must not be able to put
+    # something of its own choice there: a hard link to another socket, moved
+    # or created under an allowed name.
+    print -r -- ";; ... and the workspace cannot create, replace or remove those names itself"
+    print -r -- "(deny file-write* ${(j: :)named})"
+  fi
   if [[ $(tool_mode ssh) == isolated ]]; then
     print -r -- ";; ssh isolated: the ssh-agent of your login session stays closed, whatever is allowed above"
     print -r -- "(deny network-outbound (regex #\"^/private/(var/run|tmp)/com\\.apple\\.launchd\\.[^/]+/\"))"
