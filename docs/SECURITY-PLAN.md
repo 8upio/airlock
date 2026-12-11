@@ -105,7 +105,7 @@ A mode that is missing where one is expected, or misspelled, is read as `enforce
 
 **Storage.** `<client>/.airlock/network` (the list) and `.airlock/net.log` (what passed and what was refused; host names are client data, so the log stays in the encrypted volume). Both read-only inside the sandbox. A list changed without airlock is shown and must be confirmed at the next start (step 1).
 
-**F8, fixed on the way, in every mode.** `(deny network-outbound (subpath "/"))` closes all Unix sockets. Allowed back: the client volume, the paths of shared tools, the system log, the ssh-agent while `ssh` is shared, the real temp directory while `chrome` is shared, single sockets listed with `airlock net <client> socket <path>`, and the name-lookup socket while the network mode is `off`. `TMUX_TMPDIR` points into the volume.
+**F8, fixed on the way, in every mode.** `(deny network-outbound (subpath "/"))` closes all Unix sockets. Allowed back: the client volume, the paths of shared tools, the system log, the ssh-agent while `ssh` is shared, the bridge socket of Claude in Chrome while `chrome` is shared (by name; not yet tried on a real Mac), single sockets listed with `airlock net <client> socket <path>`, and the name-lookup socket while the network mode is `off`. Listed paths are never resolved through the file system: `/tmp` is writable for every workspace, and a planted link must not turn a listed socket into another one. `TMUX_TMPDIR` points into the volume.
 
 **F9, fixed on the way.** Those files now live in `~/.config/airlock/state/run` (`priv_tmp`), which no sandbox can read or write; `get.sh` unpacks under `~/.cache/airlock`.
 

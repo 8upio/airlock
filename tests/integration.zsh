@@ -39,7 +39,7 @@ cleanup() {
   rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N)
   rm -rf -- "$HOME/airlock-ci-outside"
   kill ${usock_pid:-} ${tsock_pid:-} 2>/dev/null
-  rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
+  rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock /private/tmp/airlock-ci-link.sock "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
   return 0
 }
 trap cleanup EXIT
@@ -141,11 +141,18 @@ for i in {1..30}; do [[ -S $usock && -S $tsock ]] && break; sleep 0.1; done
 if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/null 2>/dev/null) == pong ]]; then
   expect "F8: a Unix socket in your home is out of reach (Docker, agents)" no "nc -U $usock </dev/null | grep pong"
   expect "F8: a Unix socket in /tmp is out of reach (tmux, databases)"     no "nc -U $tsock </dev/null | grep pong"
-  zsh $A net ci-a socket $tsock >/dev/null 2>&1
+  zsh $A net ci-a socket /tmp/airlock-ci.sock >/dev/null 2>&1     # as you would type it: /tmp is /private/tmp
   expect "airlock net socket opens one listed socket"                      yes "nc -U $tsock </dev/null | grep pong"
   expect "and no other"                                                    no "nc -U $usock </dev/null | grep pong"
-  zsh $A net ci-a socket remove $tsock >/dev/null 2>&1
+  zsh $A net ci-a socket remove /tmp/airlock-ci.sock >/dev/null 2>&1
   expect "and removing it closes it again"                                 no "nc -U $tsock </dev/null | grep pong"
+  # a listed socket replaced by a link must not open what the link points to
+  lsock=/private/tmp/airlock-ci-link.sock
+  ln -sf $usock $lsock
+  zsh $A net ci-a socket /tmp/airlock-ci-link.sock >/dev/null 2>&1
+  expect "a link in place of a listed socket opens nothing"                no "nc -U $lsock </dev/null | grep pong"
+  zsh $A net ci-a socket remove /tmp/airlock-ci-link.sock >/dev/null 2>&1
+  rm -f $lsock
 else
   xfail "F8: Unix sockets not checked, the test sockets did not answer outside either"
 fi
@@ -335,7 +342,7 @@ else
   kill $sampler 2>/dev/null; wait $sampler 2>/dev/null
   tok=${${tok#*airlock:}%%@*}
   if [[ ! $tok =~ '^[0-9a-f]{32}$' ]]; then bad "the session token stays out of the process list (no token seen inside: '${tok[1,40]}')"
-  elif grep -qF -- $tok $samples; then bad "the session token stays out of the process list"
+  elif grep -qF -- $tok $samples; then bad "the session token stays out of the process list ($(grep -F -- $tok $samples | sort -u | head -3 | sed "s/$tok/TOKEN/g" | cut -c1-300 | tr '\n' '|'))"
   else ok "the session token stays out of the process list"; fi
   rm -f $samples
 
