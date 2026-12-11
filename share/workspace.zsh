@@ -3,6 +3,7 @@
 # need the Mac outside the sandbox tell you to run them in a normal terminal.
 
 zmodload zsh/datetime 2>/dev/null
+[[ -r $AIRLOCK_ROOT/.airlock/zsh/scan.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/scan.zsh
 
 _al_repos() {   # -> repo paths under repos/ (one or two levels deep)
   local -a r=($AIRLOCK_ROOT/repos/*/.git(N:h) $AIRLOCK_ROOT/repos/*/*/.git(N:h))
@@ -116,6 +117,10 @@ _al_clone() {
       else printf '  \e[38;5;167m✗\e[0m %s  %s\n' ${${line#*$'\t'}%%$'\t'*} ${line##*$'\t'}; fi
     done
     rm -rf $tmp
+    if (( $+functions[_al_scan_count] )); then
+      local -a cnt=($(_al_scan_count))
+      (( cnt[1] + cnt[2] )) && print "scan: ${cnt[1]} new, ${cnt[2]} changed files that run code by themselves · airlock scan"
+    fi
     return 0
   fi
   local src=$1 dir
@@ -128,6 +133,10 @@ _al_clone() {
     git clone "$src" "$AIRLOCK_ROOT/repos/$dir" || return 1
   fi
   cd "$AIRLOCK_ROOT/repos/$dir"
+  # F7: say what this repo brings that runs without being asked
+  if (( $+functions[_al_scan_raw] )) && [[ -n $(_al_scan_raw full "$AIRLOCK_ROOT/repos/$dir") ]]; then
+    print "scan of $dir:"; _al_scan "$AIRLOCK_ROOT/repos/$dir" || true
+  fi
 }
 
 airlock() {
@@ -171,6 +180,12 @@ airlock() {
         local -a keys=(${(f)"$(grep -vE '^[[:space:]]*(#|$)' $AIRLOCK_ROOT/.airlock/secrets.env | cut -d= -f1)"})
         print "secrets    ${(j:, :)${keys:-none}}"
       fi ;;
+    scan)
+      (( $+functions[_al_scan] )) || { print "scan is not available: leave this shell and start the workspace again"; return 1 }
+      if [[ ${1:-} == approve ]]; then
+        print "approving happens outside the sandbox: run 'airlock scan $AIRLOCK approve' in a normal terminal."; return 1
+      fi
+      _al_scan "$@" ;;
     banner) [[ -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ;;
     open|shell|close|c|new|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
       print "'airlock $sub' needs the Mac outside the sandbox: run it in a normal terminal."
@@ -189,6 +204,7 @@ airlock commands in this workspace:
   note <text>       log what you did (shows up in the time report)
   time              hours today / this week / this month, today's notes
   key               show and copy this workspace's SSH public key
+  scan [repo]       files in the repos that run code by themselves (hooks, MCP, .envrc, …)
   env               workspace, isolated/shared tools, secret names
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
@@ -202,9 +218,9 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'env:workspace settings' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'env:workspace settings' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
-  elif [[ ${words[2]} == cd ]]; then
+  elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})
     compadd -a r
   fi

@@ -103,6 +103,11 @@
       [[ -z $state ]] && state="${c_ok}✓${rst} "
       printf "    %-28s ${c_or}%-22s${rst} %s${c_dim}%s${rst}\n" "${r#$root/repos/}" "$br" "$state" "$when"
     done
+    # F7: files that run code without being asked and that you have not approved
+    if (( $+functions[_al_scan_count] )); then
+      local -a cnt=($(_al_scan_count 2>/dev/null))
+      (( ${cnt[1]:-0} + ${cnt[2]:-0} )) && print -r -- "  ${c_warn}scan${rst}  ${cnt[1]} new, ${cnt[2]} changed files that run code by themselves ${c_dim}(airlock scan)${rst}"
+    fi
   fi
   print
   unfunction _airlock_row

@@ -16,6 +16,8 @@ for f in bin/airlock share/*.zsh share/completions/_airlock get.sh install.sh ra
 # smoke test, runs anywhere (CI: release.yml on ubuntu)
 zsh bin/airlock help >/dev/null && zsh bin/airlock version
 mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generated Seatbelt profile
+# repository scan tests, run anywhere and touch nothing outside a temp dir (CI: test.yml)
+zsh tests/scan.zsh
 # integration tests, real Mac only (CI: test.yml on macos-latest)
 zsh tests/integration.zsh
 ```
@@ -29,6 +31,7 @@ zsh tests/integration.zsh
 - `bin/airlock`: the whole host-side CLI (~1300 lines). Sections: config, secret stores (keychain/bw/op), mount, tool registry, workspace layout, sandbox, terminal, `cmd_*` subcommands, `main` dispatcher at the bottom. Runs with `setopt err_exit pipe_fail no_unset`, so unset variables and failing pipelines abort.
 - `share/workspace.zsh`: the `airlock`/`al` function used **inside** a workspace shell (`pull`, `status`, `clone`, `note`, `time`, …). Separate from `bin/airlock`.
 - `share/banner.zsh`: start banner shown in workspace shells.
+- `share/scan.zsh`: repository scan (F7). Used in three places: sourced inside the workspace (`al scan`, banner count), sourced by `bin/airlock` for `_al_scan_status` / `_al_scan_print`, and its collecting part `_al_scan_raw` is run by `airlock scan` **inside** the client's sandbox. Approvals live in `~/.config/airlock/state/<client>.scan`; the workspace only gets the read-only copy `.airlock/zsh/scan-approved`.
 - `share/tools.conf`: tool registry (`name default kind paths`), overridable via `~/.config/airlock/tools.conf`.
 - `share/completions/_airlock`: zsh completion, `get.sh` / `install.sh`: installers, `raycast/`: Raycast script commands.
 
@@ -47,6 +50,7 @@ zsh tests/integration.zsh
 - A workspace must not be able to widen its own permissions: anything airlock reads **outside** the sandbox on the next start stays read-only inside it. New writable paths under `.airlock/` need a reason and a test.
 - Secrets never go through argv (visible in `ps`): volume passwords reach `security` / `op` via stdin, the recovery passphrase via a file descriptor. The integration test samples `ps` to check this.
 - Tool modes (`isolated` / `shared` / `shared-ro`) are realized as symlinks in the client `$HOME`. Never delete client data: an isolated path replaced by a shared one is parked as `<path>.airlock-isolated` and restored on re-isolate. Never create files through a symlinked parent (it would land in the real home); `apply_tools` checks this.
+- The host never reads repo content directly (links, odd file names, git config are untrusted): run the reading inside the sandbox with `kc_run` and validate what comes back, as `scan_collect` does.
 - Password-manager sessions (`OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*`, `OP_CONNECT_*`, `BW_SESSION`, …) must never reach a workspace, except when set on purpose in that client's `secrets.env`.
 - Commands needing the host (`close`, `tools`, `secret`, `update`, …) don't work inside the sandbox; `workspace.zsh` says so instead of trying.
 

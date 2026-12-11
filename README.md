@@ -15,6 +15,7 @@ One encrypted, sandboxed workspace per client on macOS.
 airlock new acme          # encrypted 50 GB sparse volume, password in Keychain or 1Password
 airlock open acme         # mount + new sandboxed terminal window in ~/clients/acme
 airlock key acme          # show + copy the client's SSH public key
+airlock scan acme         # what the repos bring that runs by itself (hooks, MCP, .envrc)
 airlock run acme -- claude
 airlock close --all       # unmount everything at the end of the day
 ```
@@ -178,6 +179,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock note <text>` | log what you did; shows up per day in `airlock time` and its CSV |
 | `airlock time` | hours today, this week, this month, and today's notes |
 | `airlock key` | show and copy the workspace's SSH public key |
+| `airlock scan [repo]` | files in the repos that run code by themselves: new, changed since you approved, or approved (see [Repository scan](#repository-scan)) |
 | `airlock env` | workspace, isolated/shared tools, names of loaded secrets |
 | `airlock banner` | show the start banner again |
 
@@ -218,6 +220,8 @@ Tested on macOS in CI (`tests/integration.zsh`); the full plan and the known gap
 - read the clipboard, unless you run `airlock share <client> clipboard`
 - open your login keychain: each workspace has its own keychain inside its volume (see [Keychain per client](#keychain-per-client))
 
+- approve the files the [repository scan](#repository-scan) reports: approvals are kept outside the workspace
+
 Known gap until the next steps land: there is no network restriction yet.
 
 ## Claude in Chrome
@@ -244,6 +248,36 @@ Every workspace has its own keychain, `.airlock/home/Library/Keychains/airlock.k
 - If `keychain.pw` is lost, the keychain cannot be unlocked: move `airlock.keychain-db` away and log in again.
 
 Toolchains in your real home (nvm, fnm, rustup, oh-my-zsh, ...) are read-only inside airlock. Install new versions outside, use them inside. Cargo's registry cache lives per client.
+
+## Repository scan
+
+A cloned repo can bring files that run code or steer an agent without you asking. `airlock scan` lists them, per repo:
+
+| What | Why it matters |
+|---|---|
+| `.claude/settings.json`, `.claude/settings.local.json` | hooks, permissions, `env`, `apiKeyHelper`, status line commands |
+| `.mcp.json` | MCP servers Claude Code would start |
+| `.envrc` | direnv runs it when you `cd` into the folder |
+| `.git/hooks/*` (not the samples), `core.hooksPath` and the hooks there (husky) | git runs them on commit, checkout, push |
+| `.vscode/tasks.json` | tasks can run when the folder is opened |
+| `package.json` | lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`) run on `npm install` |
+| `CLAUDE.md`, `AGENTS.md` | shown as present only |
+
+```
+[airlock:acme] ~ws % airlock scan
+  api
+    new      .claude/settings.json              Claude settings: hooks, permissions
+    changed  .envrc                             direnv
+    ok       package.json#scripts               npm lifecycle scripts: "postinstall": "node scripts/setup.js"
+  1 new, 1 changed since you approved, 1 approved
+  look at them, then approve in a normal terminal: airlock scan acme approve
+```
+
+`airlock clone` runs the scan on the new repo, and the start banner says how many files wait for a look.
+
+Look at the files, then approve them **outside** the workspace, in a normal terminal: `airlock scan acme approve` (or `… approve api` for one repo). airlock records a hash per file in `~/.config/airlock/state/`, where the workspace cannot reach it. If an approved file changes later, by a `git pull` or by an agent, it shows as `changed`.
+
+This is a warning, not a lock: nothing stops you from working in a repo with unapproved files. What contains the damage is the sandbox. Limits: files ignored by git are only found at the top of a repo and in `.git/hooks`; the banner looks at the top of each repo only; for `package.json` only the lifecycle scripts are compared.
 
 ## Limits (v0.1)
 

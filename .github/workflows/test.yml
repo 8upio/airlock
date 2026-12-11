@@ -27,6 +27,8 @@ jobs:
       - name: Syntax
         run: |
           for f in bin/airlock share/*.zsh share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
+      - name: Repository scan tests
+        run: zsh tests/scan.zsh
       - name: Integration tests
         run: zsh tests/integration.zsh
       - name: Profile (for debugging)

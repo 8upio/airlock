@@ -25,7 +25,7 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 | F4 | All workspaces share `/tmp` and `$TMPDIR`. | 1 |
 | F5 | The profile is `(allow default)`: clipboard, AppleEvents, signals to other processes, all Mach services and all network access are open. | 2, 3 |
 | F6 | No network control at all. | 3 |
-| F7 | A cloned repository can bring Claude hooks, MCP servers, `.envrc`, git hooks and install scripts that run without review. | 2, 3 |
+| F7 | **Reported since step 3 (`airlock scan`), not blocked.** A cloned repository can bring Claude hooks, MCP servers, `.envrc`, git hooks and install scripts that run without review. | 2, 3 |
 
 ## Plan
 
@@ -62,12 +62,17 @@ Not covered: apps that use the data protection keychain through an access group 
 
 Confirmed on a real Mac: a session with Claude Code and `gh` inside a workspace (login, `airlock close`, reopen) keeps `gh` signed in, and no keychain dialog appears.
 
-### Step 3: repository scan (F7)
+### Step 3: repository scan (F7) (done, not released yet)
 
 - `al scan`, run automatically after `al clone` and summarized in the banner.
-- Reports: `.claude/settings*.json` (hooks, permissions), `.mcp.json`, `CLAUDE.md`/`AGENTS.md` (presence only), `.envrc`, non-sample files in `.git/hooks`, `.vscode/tasks.json`, lifecycle scripts in `package.json`, `Makefile` targets run by hooks.
-- Trust on first use: approved files are recorded by hash outside the sandbox; a change shows up as "changed since you approved it".
+- Reports: `.claude/settings*.json` (hooks, permissions, `env`, `apiKeyHelper`, status line), `.mcp.json`, `CLAUDE.md`/`AGENTS.md` (presence only), `.envrc`, non-sample files in `.git/hooks`, `core.hooksPath` and the hooks there, `.vscode/tasks.json`, lifecycle scripts in `package.json`.
+- Approvals: `airlock scan <client> approve [repo...]` in a normal terminal records a hash per file in `~/.config/airlock/state/<client>.scan`. The workspace gets a read-only copy (`.airlock/zsh/scan-approved`), so `al scan` can tell new, changed and approved apart but cannot approve.
+- The host never reads repo files itself: the collecting part runs inside the client's sandbox and the host checks every line of its output (real sha256 or not approvable, control characters removed). Links are reported with their target and not followed.
 - This is a warning layer. The containment is the sandbox and the proxy.
+
+Verified by `tests/scan.zsh` (32 checks, no sandbox needed) and `tests/integration.zsh` (10 checks for the parts that need the sandbox).
+
+Not covered: files ignored by git below the top of a repo; `Makefile` targets called from hooks (the hook itself is reported); other package managers' install scripts (`setup.py`, `build.rs`, `Gemfile`); settings a workspace writes into its own home (`.airlock/home`, `.airlock/gitconfig`), which are the client's own space.
 
 ### Step 4: network proxy (F6)
 

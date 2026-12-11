@@ -12,6 +12,7 @@
 #   airlock share <client> [--ro] <tool...>  pass a tool through from your real home
 #   airlock tools <client> <tool> default    back to the default mode
 #   airlock key <client>                 create/show the client's SSH key (copies .pub)
+#   airlock scan <client> [approve [repo...]]   files in the repos that run code by themselves; approve what you reviewed
 #   airlock secret <client>|--all show|backup|restore   volume password: show, copy to password manager, restore
 #   airlock secret export|import <file>  passphrase-encrypted recovery file of all volume passwords
 #   airlock time <client> [today|YYYY-MM] [--csv] [--round 15]   worked hours per day
@@ -499,6 +500,8 @@ ZSHRC
   # banner + status snapshot (the sandbox cannot read the airlock repo or registry)
   cp -f "${AIRLOCK_SELF:h:h}/share/banner.zsh" "$a/zsh/banner.zsh" 2>/dev/null || true
   cp -f "${AIRLOCK_SELF:h:h}/share/workspace.zsh" "$a/zsh/workspace.zsh" 2>/dev/null || true
+  cp -f "${AIRLOCK_SELF:h:h}/share/scan.zsh" "$a/zsh/scan.zsh" 2>/dev/null || true
+  scan_snapshot $name
   local -a iso=() shr=()
   for t in $TOOL_NAMES; do
     case "${TOOL_KIND[$t]}:$(tool_mode $t)" in
@@ -741,6 +744,88 @@ control_check() {   # client
   read -q || { print -u2; die "not started. Fix the files under $a or confirm next time." }
   print -u2
   control_trust $name
+}
+
+# ---------- repository scan (F7) --------------------------------------------
+#
+# A cloned repo can bring files that run code without you asking (Claude hooks,
+# MCP servers, .envrc, git hooks, npm lifecycle scripts). share/scan.zsh finds
+# them. What you approved is recorded by hash here, outside the sandbox; the
+# workspace gets a read-only copy, so `al scan` can tell new from approved but
+# cannot approve anything. The collecting runs inside the client's sandbox
+# (repo content is untrusted: links, odd names, git config), the host only
+# reads its output, and _al_scan_status checks every line.
+
+scan_state() { print -r -- "$STATE_DIR/$1.scan" }
+
+scan_snapshot() {   # client -> copy of the approvals for `al scan` inside
+  local a=$(mount_of $1)/.airlock st=$(scan_state $1)
+  [[ -d $a/zsh ]] || return 0
+  if [[ -r $st ]]; then cp -f "$st" "$a/zsh/scan-approved"; else : >"$a/zsh/scan-approved"; fi
+}
+
+scan_collect() {   # client -> status lines (status, sha, key, kind, detail)
+  local name=$1 src="${AIRLOCK_SELF:h:h}/share/scan.zsh"
+  [[ -r $src ]] || die "missing $src"
+  source "$src"
+  kc_run $name /usr/bin/env AIRLOCK_ROOT=$(mount_of $name) /bin/zsh -fc "$(<$src)"$'\n''_al_scan_raw full' </dev/null \
+    | _al_scan_status "$(scan_state $name)"
+}
+
+cmd_scan() {   # client [approve [-y] [repo...]]
+  local n=${1:-}; valid_name $n; shift
+  local sub=${1:-list}; (( $# )) && shift
+  [[ $sub == (list|approve) ]] || die "usage: airlock scan <client> [approve [-y] [repo...]]"
+  do_mount $n
+  local root=$(mount_of $n) tab=$'\t' line sha key w
+  local -a p
+  local lines; lines=$(scan_collect $n) || die "the scan of '$n' failed"
+  if [[ $sub == list ]]; then
+    [[ -n $lines ]] || { print "  nothing found"; return 0 }
+    print -r -- "$lines" | AIRLOCK_ROOT=$root _al_scan_print \
+      || print -r -- "  look at them, then: airlock scan $n approve [repo...]"
+    return 0
+  fi
+
+  local yes=0 skipped=0
+  local -a want=() todo=()
+  while (( $# )); do
+    case $1 in -y|--yes) yes=1 ;; *) want+=(${1%/}) ;; esac
+    shift
+  done
+  for line in ${(f)lines}; do
+    p=("${(@ps:\t:)line}")
+    [[ ${p[1]} == (new|changed) ]] || continue
+    if (( ${#want} )); then
+      for w in $want; do [[ ${p[3]} == $w/* ]] && break; done
+      [[ ${p[3]} == $w/* ]] || continue
+    fi
+    # only a real sha256 can be approved (odd file names and unreadable files have none)
+    if [[ ${#p[2]} == 64 && ${p[2]} != *[^0-9a-f]* ]]; then todo+=("$line"); else (( ++skipped )) || true; fi
+  done
+  (( skipped )) && warn "$skipped files cannot be approved (unusual name or unreadable): look at them by hand"
+  (( ${#todo} )) || { info "nothing to approve"; return 0 }
+  print -rl -- $todo | AIRLOCK_ROOT=$root _al_scan_print || true
+  if (( ! yes )); then
+    [[ -t 0 && -t 2 ]] || die "approving needs a terminal (or -y)"
+    print -nu2 -- "Have you looked at these ${#todo} files? Approve them as they are now? [y/N] "
+    read -q || { print -u2; die "nothing approved" }
+    print -u2
+  fi
+
+  local st=$(scan_state $n)
+  local -A ap
+  mkdir -p "$STATE_DIR"
+  if [[ -r $st ]]; then
+    while IFS=$tab read -r sha key; do
+      if [[ -n $key ]]; then ap[$key]=$sha; fi
+    done <$st
+  fi
+  for line in $todo; do p=("${(@ps:\t:)line}"); ap[${p[3]}]=${p[2]}; done
+  for key in ${(ok)ap}; do print -r -- "${ap[$key]}$tab$key"; done >"$st.new"
+  mv -f "$st.new" "$st"
+  scan_snapshot $n
+  info "approved ${#todo} files of '$n'"
 }
 
 sandbox_exec() {   # name cmd...
@@ -1256,7 +1341,7 @@ cmd_time() {
   return 0
 }
 
-usage() { sed -n '2,22p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,23p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -1276,6 +1361,7 @@ main() {
     isolate)      cmd_isolate "$@" ;;
     share)        cmd_share "$@" ;;
     key)          cmd_key "$@" ;;
+    scan)         cmd_scan "$@" ;;
     secret)       cmd_secret "$@" ;;
     time)         cmd_time "$@" ;;
     autolock)     cmd_autolock "$@" ;;
