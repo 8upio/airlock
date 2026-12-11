@@ -575,14 +575,21 @@ kc_password() {   # client -> the keychain password on stdout, or fails
   print -r -- $pw
 }
 
+kc_in_place() {   # client -> the keychain is a real file at its place in the client home, no link on the way
+  local kc=$(client_kc $1) root=$(mount_of $1)
+  [[ -f $kc && ! -L $kc && ${kc:A} == ${root:A}/.airlock/home/Library/Keychains/airlock.keychain-db ]]
+}
+
 kc_unlock() {   # client -> 0 if unlocked
   local kc=$(client_kc $1) pw
+  kc_in_place $1 || return 1
   pw=$(kc_password $1) || return 1
   print -r -- "unlock-keychain -p \"$pw\" \"$kc\"" | kc_run $1 /usr/bin/security -i >/dev/null 2>&1
 }
 
 kc_lock() {   # client
   [[ $(tool_mode keychain) == isolated ]] || return 0
+  kc_in_place $1 || return 0
   kc_run $1 /usr/bin/security lock-keychain "$(client_kc $1)" >/dev/null 2>&1 || true
 }
 

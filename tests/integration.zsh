@@ -23,10 +23,10 @@ T() {
            exit(($? & 127) ? 142 : $? >> 8)' "$@"
 }
 inside() { T 60 zsh $A run ${2:-ci-a} -- /bin/sh -c "$1" </dev/null }
-# expect <description> <yes|no> <shell snippet run inside ci-a>
+# expect <description> <yes|no> <shell snippet> [client, default ci-a]
 expect() {
   local out rc
-  out=$(inside "$3" 2>&1); rc=$?
+  out=$(inside "$3" ${4:-ci-a} 2>&1); rc=$?
   if [[ $2 == yes && $rc == 0 ]] || [[ $2 == no && $rc != 0 ]]; then ok "$1"
   else bad "$1 (should succeed: $2, rc=$rc: ${${out//$'\n'/ }[1,160]})"; fi
 }
@@ -158,9 +158,12 @@ rm -rf $HOME/airlock-ci-outside
 expect "the keychain works again after the redirect is removed" yes "[ \"\$(security find-generic-password -s airlock-ci-token -a ci -w)\" = tok-a ]"
 # sharing the keychain is possible and is the old behaviour
 zsh $A share ci-b keychain >/dev/null 2>&1
-zsh $A profile ci-b | grep -q 'Library/Keychains' && ok "share keychain passes the login keychain through" || bad "share keychain passes the login keychain through"
+prof=$(zsh $A profile ci-b 2>/dev/null)
+[[ $prof == *"$HOME/Library/Keychains"* ]] && ok "share keychain passes the login keychain through" || bad "share keychain passes the login keychain through"
 zsh $A isolate ci-b keychain >/dev/null 2>&1
-zsh $A profile ci-b | grep -q "$HOME/Library/Keychains" && bad "isolate keychain removes the login keychain from the profile" || ok "isolate keychain removes the login keychain from the profile"
+prof=$(zsh $A profile ci-b 2>/dev/null)
+[[ -n $prof && $prof != *"$HOME/Library/Keychains"* ]] && ok "isolate keychain removes the login keychain from the profile" || bad "isolate keychain removes the login keychain from the profile"
+expect "the client keychain is back after share and isolate" yes "security default-keychain | grep -F $rb/.airlock/home/Library/Keychains/airlock.keychain-db" ci-b
 out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 2>/dev/null)
 [[ $out == *reached* ]] && xfail "F6: unrestricted network access (step 4)" || ok "F6: no direct network access"
 
