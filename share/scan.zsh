@@ -52,9 +52,12 @@ _al_scan_raw() {
     # Without the word in either config there is nothing to ask (saves a fork).
     txt=
     [[ -f $r/.git/config && ! -L $r/.git/config ]] && txt=$(<$r/.git/config) 2>/dev/null
-    if [[ ! -d $r/.git || -L $r/.git/config || $gtxt$txt == (#i)*(hookspath|include)* ]]; then
-      hp=$(git -c core.fsmonitor=false -C $r config --type=path --get core.hooksPath 2>/dev/null)
-      if [[ -n $hp ]]; then
+    if [[ ! -d $r/.git || -L $r/.git/config || -e $r/.git/config.worktree || -L $r/.git/config.worktree \
+          || $gtxt$txt == (#i)*(hookspath|include|worktreeconfig)* ]]; then
+      hp=$(git -c core.fsmonitor=false -C $r config --type=path --get core.hooksPath 2>/dev/null); n=$?
+      if (( n > 1 )); then      # 1 = not set; anything else: git could not read the config
+        okey+=("${r#$base/}/.git/config#hooksPath"); okind+=("git hooks path"); osha+=(-); odet+=("git cannot read this repo's config, look at it by hand")
+      elif [[ -n $hp ]]; then
         tkey+=("${r#$base/}/.git/config#hooksPath"); ttext+=("$hp"); tkind+=("git hooks path"); tdet+=("$hp")
         [[ $hp == /* ]] && hd=$hp || hd=$r/$hp
         [[ -d $hd ]] && cand+=($hd/*(N^/))
@@ -122,7 +125,11 @@ _al_scan_raw() {
       (( n )) && found+=($k)
       (( n > 1 )) && whole="\"$k\" appears more than once"
     done
-    [[ $txt == *\\u* ]] && found=($life)
+    # \u escapes can spell a key a second time, and a second "scripts" block
+    # would win in npm: no extracting then, the whole file is compared
+    [[ $txt == *\\u* ]] && { found=($life); whole="has \\u escapes" }
+    v=${txt//\"scripts\"/}
+    (( ${#found} && ${#txt} - ${#v} > 9 )) && whole="\"scripts\" appears more than once"
     (( ${#found} )) || continue
     if [[ -z $whole ]]; then
       if [[ ! -x /usr/bin/plutil ]]; then whole="no JSON reader here"

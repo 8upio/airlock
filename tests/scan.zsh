@@ -133,7 +133,7 @@ has "a change of the file behind the link shows as changed"   changed inlink/.en
 
 print "== package.json is read as JSON"
 mk pk1; print '{"scripts":{"\\u0070ostinstall":"node a.js"}}' >$R/pk1/package.json
-has "a lifecycle key written with \\u escapes"       new 'pk1/package.json#scripts'
+has "a lifecycle key written with \\u escapes: the whole file is compared" new pk1/package.json
 mk pk2; print '{\n  "scripts": {\n    "postinstall":\n      "node a.js"\n  }\n}' >$R/pk2/package.json
 has "a value on the line after its key"              new 'pk2/package.json#scripts'
 approve
@@ -143,6 +143,14 @@ mk pk3; print '{"scripts":{"postinstall":"a","postinstall":"b"}}' >$R/pk3/packag
 has "a key given twice: the whole file is compared"  new pk3/package.json
 mk pk4; print '{"scripts":{"postinstall":"a"' >$R/pk4/package.json
 has "not valid JSON: the whole file is compared"     new pk4/package.json
+mk pk6; print '{"scripts":{"postinstall":"a"},"scripts":{"postinstall":"b"}}' >$R/pk6/package.json
+has "a scripts block given twice: the whole file is compared" new pk6/package.json
+mk wt; mkdir -p $R/wt/.wh; print '#!/bin/sh' >$R/wt/.wh/pre-commit
+git -C $R/wt config extensions.worktreeConfig true; git -C $R/wt config --worktree core.hooksPath .wh
+has "a hooks path set in the worktree config"        new wt/.wh/pre-commit
+mk broken; print '[core' >>$R/broken/.git/config; print '[include]' >>$R/broken/.git/config
+line=$(status | grep -F 'broken/.git/config#hooksPath')
+[[ $line == new$'\t'-$'\t'* ]] && ok "a config git cannot read is reported and cannot be approved" || bad "a config git cannot read is reported and cannot be approved: $line"
 mk pk5; print '{"dependencies":{"prepare":"1.0.0"}}' >$R/pk5/package.json
 hasnt "a dependency that is merely called like a lifecycle script" 'pk5/package.json#scripts'
 mk odd; print x >$R/odd/$'.git/hooks/pre\tcommit'
