@@ -170,6 +170,11 @@ out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 
 print "== shell and commands"
 out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
 [[ $out == *SHELL_OK* && $out == *"airlock commands"* ]] && ok "interactive shell loads the workspace commands" || bad "interactive shell loads the workspace commands (${${out//$'\n'/ }[1,200]})"
+# Terminal.app saves shell sessions next to the rc files, which are read-only inside
+out=$(TERM_PROGRAM=Apple_Terminal TERM_SESSION_ID=airlock-ci T 60 zsh $A run ci-a -- /bin/zsh -ilc 'print SESSION_TEST' </dev/null 2>&1)
+if [[ $out != *SESSION_TEST* ]]; then bad "leaving a Terminal.app shell prints no session errors (shell did not run: ${${out//$'\n'/ }[1,160]})"
+elif [[ $out == *"not permitted"* || $out == *shlock* ]]; then bad "leaving a Terminal.app shell prints no session errors (${${out//$'\n'/ }[1,200]})"
+else ok "leaving a Terminal.app shell prints no session errors"; fi
 ls $ra/.airlock/time/heartbeats-*.log >/dev/null 2>&1 && ok "time tracking heartbeat is written" || bad "time tracking heartbeat is written"
 zsh $A tools ci-a >/dev/null 2>&1 && ok "airlock tools" || bad "airlock tools"
 zsh $A share ci-a clipboard >/dev/null 2>&1 && zsh $A profile ci-a | grep -q pasteboard && bad "share clipboard removes the deny" || ok "share clipboard removes the deny"
