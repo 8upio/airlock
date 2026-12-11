@@ -26,6 +26,10 @@
 # AIRLOCK_LOCK_IDLE_MIN=0             # also after N idle minutes (0 = off)
 # AIRLOCK_LOCK_FORCE=1                # unmount even with open shells (they lose their cwd)
 
+# Tokens, passwords and interpreter hooks of your shell (GH_TOKEN, AWS_*, NODE_OPTIONS, anything
+# named like *TOKEN*, *SECRET*, *PASSWORD*, *_KEY ...) do not reach workspaces. Exceptions:
+# AIRLOCK_ENV_KEEP+=(SOME_PUBLIC_KEY)
+
 # Extra read-only paths (relative to $HOME) for every client
 # AIRLOCK_ALLOW_READ+=(.config/nvim .vimrc)
 

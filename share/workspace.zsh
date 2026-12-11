@@ -179,7 +179,9 @@ airlock() {
       if [[ -r $AIRLOCK_ROOT/.airlock/secrets.env ]]; then
         local -a keys=(${(f)"$(grep -vE '^[[:space:]]*(#|$)' $AIRLOCK_ROOT/.airlock/secrets.env | cut -d= -f1)"})
         print "secrets    ${(j:, :)${keys:-none}}"
-      fi ;;
+      fi
+      [[ -n ${AIRLOCK_SCRUBBED:-} ]] && print "removed    ${AIRLOCK_SCRUBBED// /, }  (from the shell airlock was started in; what this client needs goes into secrets.env)"
+      return 0 ;;
     scan)
       (( $+functions[_al_scan] )) || { print "scan is not available: leave this shell and start the workspace again"; return 1 }
       if [[ ${1:-} == approve ]]; then

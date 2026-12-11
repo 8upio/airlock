@@ -116,6 +116,17 @@ expect "cannot signal processes outside"        no  "kill -0 $outside_pid"
 expect "can signal its own children"            yes "sleep 30 & kill \$!"
 kill $outside_pid 2>/dev/null
 OP_SERVICE_ACCOUNT_TOKEN=leak BW_SESSION=leak expect "password manager sessions are not inherited" yes "[ -z \"\$OP_SERVICE_ACCOUNT_TOKEN\$BW_SESSION\" ]"
+# the credentials and interpreter hooks of the shell airlock is started from
+export GH_TOKEN=leak AWS_SECRET_ACCESS_KEY=leak AWS_PROFILE=mine MY_SERVICE_API_KEY=leak STRIPE_KEY=leak KUBECONFIG=/x \
+       NODE_OPTIONS=--require=/x BASH_ENV=/x DYLD_INSERT_LIBRARIES=/x AIRLOCK_CI_PLAIN=stays AIRLOCK_CI_SIGNING_KEY=wanted
+expect "tokens of your shell do not reach the workspace"       yes "[ -z \"\$GH_TOKEN\$AWS_SECRET_ACCESS_KEY\$AWS_PROFILE\$MY_SERVICE_API_KEY\$STRIPE_KEY\$KUBECONFIG\" ]"
+expect "nor do interpreter hooks"                              yes "[ -z \"\$NODE_OPTIONS\$BASH_ENV\$DYLD_INSERT_LIBRARIES\" ]"
+expect "ordinary variables still do"                           yes "[ \"\$AIRLOCK_CI_PLAIN\" = stays ] && [ -n \"\$PATH\" ] && [ -n \"\$AIRLOCK_ROOT\" ]"
+expect "the names of what was removed are shown, not the values" yes "case \"\$AIRLOCK_SCRUBBED\" in *GH_TOKEN*) case \"\$AIRLOCK_SCRUBBED\" in *leak*) exit 1;; esac;; *) exit 1;; esac"
+kc=$(mktemp); print -r -- 'AIRLOCK_ENV_KEEP=(AIRLOCK_CI_SIGNING_KEY)' >$kc
+AIRLOCK_CONFIG=$kc expect "AIRLOCK_ENV_KEEP lets one through"  yes "[ \"\$AIRLOCK_CI_SIGNING_KEY\" = wanted ] && [ -z \"\$GH_TOKEN\" ]"
+rm -f $kc
+unset GH_TOKEN AWS_SECRET_ACCESS_KEY AWS_PROFILE MY_SERVICE_API_KEY STRIPE_KEY KUBECONFIG NODE_OPTIONS BASH_ENV DYLD_INSERT_LIBRARIES AIRLOCK_CI_PLAIN AIRLOCK_CI_SIGNING_KEY
 if print -r -- airlock-ci-clip | pbcopy 2>/dev/null && [[ $(pbpaste 2>/dev/null) == airlock-ci-clip ]]; then
   out=$(inside "pbpaste" 2>/dev/null)
   [[ $out == *airlock-ci-clip* ]] && bad "clipboard is readable inside" || ok "clipboard is not readable inside"

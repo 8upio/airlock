@@ -32,6 +32,7 @@ AIRLOCK_VERSION=0.9.0
 
 typeset -A AIRLOCK_TOOL_DEFAULT          # global per-tool default overrides
 typeset -a AIRLOCK_ALLOW_READ=()         # extra read-only paths for every client
+typeset -a AIRLOCK_ENV_KEEP=()           # variables of your shell that reach workspaces although they look like credentials
 
 AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 [[ -r $AIRLOCK_CONFIG ]] && source "$AIRLOCK_CONFIG"
@@ -1302,10 +1303,15 @@ sandbox_exec() {   # name cmd...
   fi
 
   # Never hand password-manager sessions into a client workspace: they would
-  # unlock every volume password (and everything else in those vaults).
+  # unlock every volume password (and everything else in those vaults). The
+  # same goes for the other credentials and interpreter hooks of the shell
+  # airlock was started from (scrub_names).
   local -a unset_vars=(-u OP_SERVICE_ACCOUNT_TOKEN -u OP_CONNECT_TOKEN -u OP_CONNECT_HOST -u BW_SESSION -u BW_CLIENTSECRET -u BW_CLIENTID)
   local v
   for v in ${(k)parameters[(I)OP_SESSION_*]}; do unset_vars+=(-u $v); done
+  local -a scrubbed=(${(f)"$(scrub_names)"})
+  for v in $scrubbed; do unset_vars+=(-u $v); done
+  env+=(AIRLOCK_SCRUBBED="${(j: :)scrubbed}")     # names only, for `al env`
 
   local -a cmd=(env $env /usr/bin/sandbox-exec -f "$profile" "$@")
 
@@ -1325,6 +1331,29 @@ sandbox_exec() {   # name cmd...
 
   cd "$root"
   exec $cmd
+}
+
+# Variables of the shell airlock was started from that must not reach a
+# workspace: tokens and passwords of your own accounts (a client's code would
+# act as you), and hooks that make interpreters load a file on every start.
+# By name, because the values look like anything. What a client needs goes into
+# its secrets.env, which is applied after this; AIRLOCK_ENV_KEEP lists exceptions.
+scrub_names() {   # -> names of exported variables to remove, one per line
+  local v
+  for v in ${(ok)parameters[(R)*export*]}; do
+    (( ${AIRLOCK_ENV_KEEP[(Ie)$v]} )) && continue
+    case $v in
+      # credentials
+      *TOKEN*|*SECRET*|*PASSWORD*|*PASSWD*|*CREDENTIAL*|*API_KEY*|*APIKEY*|*ACCESS_KEY*|*PRIVATE_KEY*|*_KEY|*_DSN) ;;
+      AWS_*|KUBECONFIG|DATABASE_URL|DOCKER_AUTH_CONFIG|PGPASSFILE|NETRC) ;;
+      # code that runs by itself, and helpers that live outside the sandbox
+      DYLD_*|LD_PRELOAD|NODE_OPTIONS|PYTHONSTARTUP|BASH_ENV|ENV|RUBYOPT|PERL5OPT|PERL5DB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS) ;;
+      GIT_ASKPASS|SSH_ASKPASS|SUDO_ASKPASS|VSCODE_GIT_*) ;;
+      *) continue ;;
+    esac
+    print -r -- $v
+  done
+  return 0
 }
 
 # ---------- terminal --------------------------------------------------------
