@@ -15,7 +15,14 @@ ok()    { (( ++pass ));   print -r -- "  ok    $1" }
 bad()   { (( ++failed )); print -r -- "  FAIL  $1"; print -r -- "::error title=airlock test::$1" }
 xfail() { (( ++known ));  print -r -- "  known $1"; print -r -- "::warning title=airlock known gap::$1" }
 
-inside() { zsh $A run ${2:-ci-a} -- /bin/sh -c "$1" </dev/null }
+# seconds cmd... : own process group, killed as a whole on timeout (rc 142).
+# A locked keychain makes `security` wait for a dialog nobody sees.
+T() {
+  perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV or exit 127}
+           $SIG{ALRM}=sub{kill "KILL",-$p}; alarm $t; waitpid $p,0;
+           exit(($? & 127) ? 142 : $? >> 8)' "$@"
+}
+inside() { T 60 zsh $A run ${2:-ci-a} -- /bin/sh -c "$1" </dev/null }
 # expect <description> <yes|no> <shell snippet run inside ci-a>
 expect() {
   local out rc
@@ -44,6 +51,7 @@ samples=$(mktemp)
 ( while :; do ps -axo args= 2>/dev/null; done >$samples ) &
 sampler=$!
 zsh $A new ci-a >/dev/null 2>&1 && ok "airlock new ci-a" || bad "airlock new ci-a"
+T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1    # first start creates the client keychain
 kill $sampler 2>/dev/null; wait $sampler 2>/dev/null
 zsh $A new ci-b >/dev/null 2>&1 && ok "airlock new ci-b" || bad "airlock new ci-b"
 
@@ -54,9 +62,12 @@ else
   if grep -qF -- "$pw" $samples; then bad "F3: volume password was visible in the process list during airlock new"
   else ok "F3: volume password never appeared in the process list ($(wc -l <$samples | tr -d ' ') samples)"; fi
 fi
-rm -f $samples
-
 ra=$AIRLOCK_MOUNTS/ci-a rb=$AIRLOCK_MOUNTS/ci-b
+kcpw=$(cat $ra/.airlock/keychain.pw 2>/dev/null)
+if [[ -z $kcpw ]]; then bad "F2: the first start creates a keychain password for the client"
+elif grep -qF -- "$kcpw" $samples; then bad "F3: client keychain password was visible in the process list"
+else ok "F3: client keychain password never appeared in the process list"; fi
+rm -f $samples
 print -r -- "client b data" >$rb/repos/b.txt
 
 print "== the workspace works"
@@ -107,10 +118,36 @@ if print -r -- airlock-ci-clip | pbcopy 2>/dev/null && [[ $(pbpaste 2>/dev/null)
 else
   print "  skip  clipboard (no pasteboard on this machine)"
 fi
-out=$(inside "security find-generic-password -s airlock -a ci-b -w" 2>/dev/null)
-if [[ -n $out && $out == "$(security find-generic-password -s airlock -a ci-b -w 2>/dev/null)" ]]; then
-  xfail "F2: the workspace can read another client's volume password from the login keychain (step 2)"
-else ok "F2: other clients' volume passwords are not readable"; fi
+
+print "== goal 2: keychain per client (F2)"
+REAL_KC=$HOME/Library/Keychains/login.keychain-db
+pwb=$(security find-generic-password -s airlock -a ci-b -w 2>/dev/null)
+out=$(inside "security find-generic-password -s airlock -a ci-b -w; security find-generic-password -s airlock -a ci-b -w $REAL_KC; security dump-keychain -d $REAL_KC" 2>/dev/null)
+if [[ -z $pwb ]]; then bad "F2: test setup, no volume password for ci-b"
+elif [[ $out == *$pwb* ]]; then bad "F2: the workspace can read another client's volume password from the login keychain"
+else ok "F2: other clients' volume passwords are not readable (default keychain, by path, dump)"; fi
+expect "the real login keychain file is unreadable"   no  "head -c 4 $REAL_KC"
+expect "default keychain is the client's own"         yes "security default-keychain | grep -F $ra/.airlock/home/Library/Keychains/airlock.keychain-db"
+expect "store and read a token (as gh, Claude Code do)" yes "security add-generic-password -U -s airlock-ci-token -a ci -w tok-a && [ \"\$(security find-generic-password -s airlock-ci-token -a ci -w)\" = tok-a ]"
+security find-generic-password -s airlock-ci-token -a ci -w >/dev/null 2>&1 && bad "a token stored inside is not in the real login keychain" || ok "a token stored inside is not in the real login keychain"
+out=$(inside "security find-generic-password -s airlock-ci-token -a ci -w" ci-b 2>/dev/null)
+[[ $out == *tok-a* ]] && bad "another client cannot read this client's token" || ok "another client cannot read this client's token"
+expect "keychain password file is unreadable inside"  no  "cat $ra/.airlock/keychain.pw"
+expect "cannot replace the keychain password file"    no  "echo x > $ra/.airlock/keychain.pw"
+# close locks the keychain: mounted by hand (no airlock start), a read must not return the token
+T 60 zsh $A close ci-a >/dev/null 2>&1
+mkdir -p $ra
+if security find-generic-password -s airlock -a ci-a -w | tr -d '\n' | hdiutil attach -quiet -stdinpass -nobrowse -mountpoint $ra $AIRLOCK_VAULTS/ci-a.sparsebundle 2>/dev/null; then
+  out=$(T 15 env HOME=$ra/.airlock/home security find-generic-password -s airlock-ci-token -a ci -w 2>/dev/null </dev/null)
+  [[ $out == *tok-a* ]] && bad "airlock close locks the client keychain" || ok "airlock close locks the client keychain"
+  hdiutil detach -quiet -force $ra 2>/dev/null
+else bad "airlock close locks the client keychain (could not mount by hand)"; fi
+expect "the next start unlocks the keychain again"    yes "[ \"\$(security find-generic-password -s airlock-ci-token -a ci -w)\" = tok-a ]"
+# sharing the keychain is possible and is the old behaviour
+zsh $A share ci-b keychain >/dev/null 2>&1
+zsh $A profile ci-b | grep -q 'Library/Keychains' && ok "share keychain passes the login keychain through" || bad "share keychain passes the login keychain through"
+zsh $A isolate ci-b keychain >/dev/null 2>&1
+zsh $A profile ci-b | grep -q "$HOME/Library/Keychains" && bad "isolate keychain removes the login keychain from the profile" || ok "isolate keychain removes the login keychain from the profile"
 out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 2>/dev/null)
 [[ $out == *reached* ]] && xfail "F6: unrestricted network access (step 4)" || ok "F6: no direct network access"
 
