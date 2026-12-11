@@ -36,6 +36,7 @@ cleanup() {
   local n
   for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
   rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums
+  rm -rf -- "$HOME/airlock-ci-outside"
   rm -f -- "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
   return 0
 }
@@ -143,6 +144,18 @@ if security find-generic-password -s airlock -a ci-a -w | tr -d '\n' | hdiutil a
   hdiutil detach -quiet -force $ra 2>/dev/null
 else bad "airlock close locks the client keychain (could not mount by hand)"; fi
 expect "the next start unlocks the keychain again"    yes "[ \"\$(security find-generic-password -s airlock-ci-token -a ci -w)\" = tok-a ]"
+# the workspace can write its home: a redirected path must not make airlock write outside the volume
+mkdir -p $HOME/airlock-ci-outside
+inside "rm -rf \$HOME/Library/Preferences && ln -s $HOME/airlock-ci-outside \$HOME/Library/Preferences" >/dev/null 2>&1
+T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1
+[[ -z $(ls -A $HOME/airlock-ci-outside) ]] && ok "a symlinked Preferences folder does not make airlock write outside" || bad "a symlinked Preferences folder does not make airlock write outside ($(ls -A $HOME/airlock-ci-outside))"
+rm -f $ra/.airlock/home/Library/Preferences
+inside "mv \$HOME/Library/Keychains \$HOME/Library/Keychains.real && ln -s $HOME/airlock-ci-outside \$HOME/Library/Keychains" >/dev/null 2>&1
+T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1
+[[ -z $(ls -A $HOME/airlock-ci-outside) ]] && ok "a symlinked Keychains folder does not make airlock create a keychain outside" || bad "a symlinked Keychains folder does not make airlock create a keychain outside ($(ls -A $HOME/airlock-ci-outside))"
+rm -f $ra/.airlock/home/Library/Keychains; mv $ra/.airlock/home/Library/Keychains.real $ra/.airlock/home/Library/Keychains
+rm -rf $HOME/airlock-ci-outside
+expect "the keychain works again after the redirect is removed" yes "[ \"\$(security find-generic-password -s airlock-ci-token -a ci -w)\" = tok-a ]"
 # sharing the keychain is possible and is the old behaviour
 zsh $A share ci-b keychain >/dev/null 2>&1
 zsh $A profile ci-b | grep -q 'Library/Keychains' && ok "share keychain passes the login keychain through" || bad "share keychain passes the login keychain through"
