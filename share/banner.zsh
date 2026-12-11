@@ -66,6 +66,15 @@
     _airlock_row ssh "${c_warn}your own keys (shared)${rst}"
   fi
 
+  # ---- network ----
+  local net=${AIRLOCK_NET:-off}
+  case $net in
+    off)     _airlock_row network "${c_warn}open${rst} ${c_dim}(outside: airlock net $AIRLOCK mode log)${rst}" ;;
+    enforce) _airlock_row network "${c_ok}listed hosts only${rst} ${c_dim}(al net)${rst}" ;;
+    ask)     _airlock_row network "${c_ok}listed hosts, others ask you${rst} ${c_dim}(al net)${rst}" ;;
+    *)       _airlock_row network "${c_warn}all hosts, recorded${rst} ${c_dim}(al net)${rst}" ;;
+  esac
+
   # ---- claude ----
   local cj=$HOME/.claude.json acct=
   [[ -n ${CLAUDE_CONFIG_DIR:-} ]] && cj=$CLAUDE_CONFIG_DIR/.claude.json

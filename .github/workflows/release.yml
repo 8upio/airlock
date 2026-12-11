@@ -25,7 +25,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/completions/_airlock get.sh install.sh raycast/*.sh; do
+          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/completions/_airlock get.sh install.sh raycast/*.sh scripts/build-proxy; do
             zsh -n "$f"
           done
 
@@ -35,6 +35,22 @@ jobs:
           zsh bin/airlock version
           mkdir -p "$HOME/clients/ci"
           zsh bin/airlock profile ci | grep -q '(deny file-read-data file-write\* (subpath "/Users")'
+
+      - name: Go version (the toolchain line of proxy/go.mod)
+        id: go
+        run: echo "v=$(sed -n 's/^toolchain go//p' proxy/go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.v }}
+          cache: false
+
+      # Pure Go, cross-compiled for both Mac architectures with fixed flags:
+      # scripts/release builds the same again and compares before signing.
+      - name: Proxy (test, build)
+        run: |
+          (cd proxy && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)
+          zsh scripts/build-proxy
+          ls -la libexec
 
       - name: Version
         id: v
@@ -50,11 +66,11 @@ jobs:
           v=${{ steps.v.outputs.version }}
           d=dist/airlock-$v
           mkdir -p "$d"
-          cp -R bin share raycast README.md LICENSE NOTICE config.example install.sh "$d/"
+          cp -R bin share libexec raycast README.md LICENSE NOTICE config.example install.sh "$d/"
           key=$(grep -m1 '^ssh-' share/release-key.pub || true)
           grep -q "^RELEASE_KEY=\"$key\"" get.sh || { echo "get.sh and share/release-key.pub disagree"; exit 1; }
           echo "v$v" > "$d/VERSION"
-          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh
+          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh "$d"/libexec/airlock-proxy-*
           tar -C dist -czf dist/airlock.tar.gz "airlock-$v"
           cp dist/airlock.tar.gz "dist/airlock-$v.tar.gz"
           (cd dist && sha256sum airlock.tar.gz > airlock.tar.gz.sha256 && sha256sum "airlock-$v.tar.gz" > "airlock-$v.tar.gz.sha256")

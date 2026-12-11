@@ -16,6 +16,7 @@ airlock new acme          # encrypted 50 GB sparse volume, password in Keychain 
 airlock open acme         # mount + new sandboxed terminal window in ~/clients/acme
 airlock key acme          # show + copy the client's SSH public key
 airlock scan acme         # what the repos bring that runs by itself (hooks, MCP, .envrc)
+airlock net acme mode log # from now on the workspace reaches the network only through a proxy that records hosts
 airlock run acme -- claude
 airlock close --all       # unmount everything at the end of the day
 ```
@@ -180,6 +181,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock time` | hours today, this week, this month, and today's notes |
 | `airlock key` | show and copy the workspace's SSH public key |
 | `airlock scan [repo]` | files in the repos that run code by themselves: new, changed since you approved, or approved (see [Repository scan](#repository-scan)) |
+| `airlock net` | network mode, allowed hosts and what was refused (see [Network](#network)) |
 | `airlock env` | workspace, isolated/shared tools, names of loaded secrets |
 | `airlock banner` | show the start banner again |
 
@@ -220,9 +222,11 @@ Tested on macOS in CI (`tests/integration.zsh`); the full plan and the known gap
 - read the clipboard, unless you run `airlock share <client> clipboard`
 - open your login keychain: each workspace has its own keychain inside its volume (see [Keychain per client](#keychain-per-client))
 
+- connect to Unix sockets in your home (Docker, password-manager and gpg agents) or to the ssh-agent of your login session, unless you share that tool
 - approve the files the [repository scan](#repository-scan) reports: approvals are kept outside the workspace
+- with a [network mode](#network) set: connect anywhere except through airlock's proxy, look up names, reach local ports you did not list, or change its own list of hosts
 
-Known gap until the next steps land: there is no network restriction yet.
+Without a network mode (the default for now) the network is open.
 
 ## Claude in Chrome
 
@@ -279,10 +283,56 @@ Look at the files, then approve them **outside** the workspace, in a normal term
 
 This is a warning, not a lock: nothing stops you from working in a repo with unapproved files. What contains the damage is the sandbox. A link that points out of its repo is reported but never read, and cannot be approved. Limits: files ignored by git are only found at the top of a repo and in the hooks folders; the banner looks at the top of each repo only; for `package.json` only the lifecycle scripts are compared (the whole file if it cannot be read as plain JSON).
 
+## Network
+
+By default a workspace has the same network access as you. Set a network mode and that changes: the sandbox then allows outbound connections to one place only, a small proxy (`airlock-proxy`) that airlock starts outside the sandbox for each session, and the proxy decides by host name and port. `HTTPS_PROXY` and friends are set inside; `ssh`, `scp` and git over SSH go through it as well.
+
+```
+airlock net acme mode log      # every host passes and is recorded: use it for a few days
+airlock net acme learn         # turn what was recorded into the list, host by host
+airlock net acme mode enforce  # from now on only listed hosts
+```
+
+| Mode | A host that is not on the list | Use |
+|---|---|---|
+| `off` | the network is open, no proxy | default |
+| `log` | passes, recorded | the first days with a client |
+| `ask` | waits up to 30 s for your decision: always, this session, deny | building the list while you work |
+| `enforce` | refused, recorded | normal operation |
+
+```
+airlock net acme                          # mode, list, running sessions
+airlock net acme allow api.example.com    # ports 80 and 443
+airlock net acme allow git.example.com:22 '*.example.com' db.example.com:5432
+airlock net acme deny registry.npmjs.org  # a deny wins, also over the defaults
+airlock net acme remove api.example.com
+airlock net acme port 3000                # a local port the workspace may reach (dev server, database)
+airlock net acme log                      # what passed and what was refused
+airlock net acme watch                    # mode ask: decide here (a, o, d)
+```
+
+Changes to the list apply to open shells at once; switching to or from `off` and local ports apply at the next start. Inside the workspace `airlock net` shows the list and what was refused, with the command that would allow it; changing the list works outside only.
+
+**Mode ask.** `airlock open` opens a second window with `airlock net <client> watch`, where waiting connections are listed and you answer with one key. If no watch window is open, a macOS dialog asks instead (`AIRLOCK_NET_DIALOG=0` turns that off). The question never appears inside the workspace, where the agent could answer it.
+
+**For every client.** `share/network.defaults` lists GitHub, the Claude API and the usual package registries. To change it, copy it to `~/.config/airlock/network.defaults`. `AIRLOCK_NET=log` in the config sets the mode for clients that have none of their own.
+
+**This Mac.** Other programs on your Mac listen on local ports: databases, dev servers of other clients. With a network mode a workspace reaches none of them, neither directly nor through the proxy, except the ports you list with `airlock net <client> port`. Servers the workspace starts itself can be reached from your browser as before.
+
+What it does not do:
+
+- An allowed host can also receive data: a gist on github.com, a prompt to the Claude API, a package upload. A wildcard such as `*.amazonaws.com` allows every bucket there is. The list narrows where data can go; it does not inspect what goes there.
+- The proxy does not open TLS. It sees host and port, nothing else.
+- Programs that ignore the proxy variables and are not `ssh` cannot connect: raw database connections to other machines, UDP, ping. `.airlock/bin/airlock-proxy connect <host> <port>` gives such a program a pipe through the proxy, if it can use one.
+- A proxy of your own (`HTTPS_PROXY` in `secrets.env`, a company proxy) is not chained yet.
+- A per-host `ProxyCommand` or `ProxyJump` in the client's ssh config is replaced by the way through the proxy.
+
+`airlock-proxy` is written in Go (`proxy/`, standard library only). Releases ship it built for both Mac architectures inside the signed package; `scripts/release` builds it again from the tagged source and signs only if the bytes match. In a checkout, `./install.sh` builds it when Go is installed (`scripts/build-proxy`).
+
 ## Limits (v0.1)
 
-- **No network isolation.** Code in the sandbox can still send whatever it can read in the client volume anywhere. Use Docker `sbx` for clients where that matters.
-- **Other Mach services stay reachable.** The profile still allows everything by default; a strict profile is step 5 of the security plan. 1Password is not reachable from inside (its socket lives under `~`).
+- **The network is open until you set a network mode** (`airlock net <client> mode log`, see [Network](#network)). Until then code in the sandbox can send whatever it can read in the client volume anywhere.
+- **Other Mach services stay reachable.** The profile still allows everything by default; a strict profile is step 5 of the security plan. Unix sockets under your home (1Password, Docker) are not reachable from inside; sockets under `/tmp` are.
 - **Apps with their own keychain access group** (signed apps using the data protection keychain) do not use the per-client keychain file. Command-line tools do.
 - **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
 - **Toolchains in your real home are read-only.** Claude's auto-updater is switched off inside (`DISABLE_AUTOUPDATER=1`); run `claude update` outside. `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.
@@ -293,7 +343,6 @@ This is a warning, not a lock: nothing stops you from working in a repo with una
 
 - menu bar app (client list, mount state, open/close)
 - optional isolated `$HOME` per client
-- network allowlist per client (proxy)
 - `airlock new --from template`
 
 ## License

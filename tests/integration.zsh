@@ -32,12 +32,14 @@ expect() {
 }
 
 cleanup() {
+  [[ -n ${web_pid:-} ]] && kill $web_pid 2>/dev/null
   zsh $A close -f -a &>/dev/null
   local n
   for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
-  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N)
+  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N)
   rm -rf -- "$HOME/airlock-ci-outside"
-  rm -f -- "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
+  [[ -n ${usock_pid:-} ]] && kill $usock_pid 2>/dev/null
+  rm -f -- "$HOME/airlock-ci.sock" "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
   return 0
 }
 trap cleanup EXIT
@@ -120,6 +122,33 @@ else
   print "  skip  clipboard (no pasteboard on this machine)"
 fi
 
+# Connecting to a Unix socket is not a file operation: the rules that hide
+# your home do not cover it.
+usock=$HOME/airlock-ci.sock
+python3 -c '
+import socket, sys, os
+p = sys.argv[1]
+try: os.unlink(p)
+except OSError: pass
+s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(4)
+while True:
+    c, _ = s.accept(); c.send(b"pong\n"); c.close()' $usock &>/dev/null &
+usock_pid=$!
+for i in {1..30}; do [[ -S $usock ]] && break; sleep 0.1; done
+if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong ]]; then
+  expect "a Unix socket in your home is out of reach (Docker, agents)" no "nc -U $usock </dev/null | grep -q pong"
+else
+  xfail "Unix sockets in the home: not checked, the test socket did not answer outside either"
+fi
+kill $usock_pid 2>/dev/null; rm -f $usock
+expect "a Unix socket inside the workspace works"  yes "(nc -lU \$TMPDIR/t.sock >\$TMPDIR/t.out 2>/dev/null &); sleep 1; echo ping | nc -U \$TMPDIR/t.sock; sleep 1; grep -q ping \$TMPDIR/t.out"
+ssh-add -l &>/dev/null; agent_rc=$?
+if [[ -n ${SSH_AUTH_SOCK:-} && $agent_rc != 2 ]]; then
+  expect "the ssh-agent of your login session is out of reach" yes "SSH_AUTH_SOCK=$SSH_AUTH_SOCK ssh-add -l >/dev/null 2>&1; [ \$? -eq 2 ]"
+else
+  xfail "ssh-agent of the login session: not checked, no agent on this machine"
+fi
+
 print "== goal 2: keychain per client (F2)"
 REAL_KC=$HOME/Library/Keychains/login.keychain-db
 pwb=$(security find-generic-password -s airlock -a ci-b -w 2>/dev/null)
@@ -164,10 +193,6 @@ zsh $A isolate ci-b keychain >/dev/null 2>&1
 prof=$(zsh $A profile ci-b 2>/dev/null)
 [[ -n $prof && $prof != *"$HOME/Library/Keychains"* ]] && ok "isolate keychain removes the login keychain from the profile" || bad "isolate keychain removes the login keychain from the profile"
 expect "the client keychain is back after share and isolate" yes "security default-keychain | grep -F $rb/.airlock/home/Library/Keychains/airlock.keychain-db" ci-b
-out=$(inside "curl -fsS -m 10 -o /dev/null https://example.com && echo reached" 2>/dev/null)
-if [[ $out == *reached* ]]; then xfail "F6: unrestricted network access (step 4)"
-elif curl -fsS -m 10 -o /dev/null https://example.com 2>/dev/null; then ok "F6: no direct network access"
-else xfail "F6: unrestricted network access (step 4); not checked this time, example.com was unreachable from the runner too"; fi
 
 print "== shell and commands"
 out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
@@ -226,6 +251,134 @@ out=$(inside "$scan_in" 2>&1); rc=$?
 out=$(T 60 zsh $A scan ci-a 2>&1 </dev/null)
 [[ $out == *changed*.envrc* ]] && ok "and airlock scan outside says the same" || bad "and airlock scan outside says the same: ${${out//$'\n'/ }[1,300]}"
 rm -rf -- $rs
+
+print "== goal 5: network only through the proxy (F6)"
+# The proxy's own logic (list, modes, token, local addresses) is tested in
+# proxy/proxy_test.go. Here: the sandbox really leaves no other way out, and
+# airlock wires the two together. No internet needed: the target is a server
+# on this Mac, reached through its interface address and a listed local port.
+export AIRLOCK_NET_DIALOG=0 AIRLOCK_NET_ASK_TIMEOUT=4
+PB=${A:h:h}/libexec/airlock-proxy-$(uname -m | sed s/x86_64/amd64/)
+ip=
+for i in en0 en1 en2 en3; do ip=$(ipconfig getifaddr $i 2>/dev/null) && [[ -n $ip ]] && break; done
+web=$(mktemp -d); print hello-from-web >$web/index.html
+( cd $web && exec python3 -m http.server 18080 --bind 0.0.0.0 ) &>/dev/null &
+web_pid=$!
+for i in {1..30}; do curl -fsS -m 2 -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 0.3; done
+net() { zsh $A net ci-a "$@" >/dev/null 2>&1 }
+state=$HOME/.config/airlock/state
+
+if [[ ! -x $PB ]]; then
+  bad "airlock-proxy is built (scripts/build-proxy)"
+elif [[ -z $ip ]] || ! curl -fsS -m 3 http://$ip:18080/ 2>/dev/null | grep -q hello-from-web; then
+  xfail "F6: network tests not run, no test server on an interface address of this Mac (ip='$ip')"
+else
+  expect "mode off: the network is open (baseline)"            yes "curl -fsS -m 5 http://$ip:18080/ | grep -q hello-from-web"
+  net mode log && ok "airlock net mode log" || bad "airlock net mode log"
+  zsh $A profile ci-a | grep -qF '(deny network-outbound (remote ip "*:*"))' && ok "the profile denies outbound connections" || bad "the profile denies outbound connections"
+  expect "no direct connection to another address"             no  "curl -fsS -m 5 --noproxy '*' http://$ip:18080/"
+  expect "no direct connection to localhost"                   no  "curl -fsS -m 5 --noproxy '*' http://127.0.0.1:18080/"
+  expect "no name lookup inside (curl: could not resolve)"     yes "curl -s -m 5 --noproxy '*' -o /dev/null http://example.com/; [ \$? -eq 6 ]"
+  expect "this Mac is not reachable through the proxy"         no  "curl -fsS -m 5 http://$ip:18080/"
+  expect "localhost is not reachable through the proxy"        no  "curl -fsS -m 5 --noproxy '' -x \"\$http_proxy\" http://127.0.0.1:18080/"
+  net port 18080
+  expect "a listed local port is reachable directly"           yes "curl -fsS -m 5 http://127.0.0.1:18080/ | grep -q hello-from-web"
+  expect "mode log: an unlisted host passes through the proxy" yes "curl -fsS -m 5 http://$ip:18080/ | grep -q hello-from-web"
+  expect "a request without the session token gets 407"        yes "p=\${http_proxy##*@}; [ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 5 --noproxy '' -x http://\$p http://$ip:18080/)\" = 407 ]"
+  expect "a pipe through the proxy works (ssh ProxyCommand)"   yes "printf 'GET / HTTP/1.0\r\n\r\n' | $ra/.airlock/bin/airlock-proxy connect $ip 18080 | grep -q hello-from-web"
+  grep -q 'ProxyCommand=.*airlock-proxy.* connect %h %p' $ra/.airlock/bin/ssh 2>/dev/null && ok "the ssh wrapper goes through the proxy" || bad "the ssh wrapper goes through the proxy"
+  expect "git uses the ssh wrapper"                            yes "[ \"\$GIT_SSH_COMMAND\" = \"'$ra/.airlock/bin/ssh'\" ]"
+  expect "the workspace cannot change its network list"        no  "echo 'allow evil.example' >> $ra/.airlock/network"
+  expect "the workspace cannot write the network log"          no  "echo x >> $ra/.airlock/net.log"
+  expect "the workspace cannot replace its copy of the proxy"  no  "echo x > $ra/.airlock/bin/airlock-proxy"
+  # the control socket: whoever reaches it answers the questions of mode ask
+  inside "sleep 6" >/dev/null 2>&1 &
+  job=$!
+  ctl_sock=
+  for i in {1..40}; do ctl_sock=($state/ci-a.proxy.*.sock(N)); ctl_sock=${ctl_sock[1]:-}; [[ -n $ctl_sock ]] && break; sleep 0.1; done
+  if [[ -n $ctl_sock ]] && $PB ctl $ctl_sock status 2>/dev/null | grep -q '^mode=log'; then
+    expect "the control socket of the proxy is out of reach"   no  "printf 'x status\n' | nc -U $ctl_sock | grep -q ."
+    expect "the key of the control socket is unreadable"       no  "cat $ctl_sock.key"
+  else
+    bad "the control socket of a running session answers outside ('$ctl_sock')"
+  fi
+  wait $job
+  zsh $A net ci-a log 2>/dev/null | grep -q "log .*$ip:18080" && ok "airlock net log shows what passed unlisted" || bad "airlock net log shows what passed unlisted"
+
+  # the session token never appears in an argument list
+  samples=$(mktemp)
+  ( while :; do ps -axo args= 2>/dev/null; done >$samples ) &
+  sampler=$!
+  tok=$(inside 'echo "$AIRLOCK_PROXY"; sleep 2' 2>/dev/null)
+  kill $sampler 2>/dev/null; wait $sampler 2>/dev/null
+  tok=${${tok#*airlock:}%%@*}
+  if [[ ! $tok =~ '^[0-9a-f]{32}$' ]]; then bad "the session token stays out of the process list (no token seen inside: '${tok[1,40]}')"
+  elif grep -qF -- $tok $samples; then bad "the session token stays out of the process list"
+  else ok "the session token stays out of the process list"; fi
+  rm -f $samples
+
+  # learn: what mode log recorded becomes the list
+  print a | zsh $A net ci-a learn >/dev/null 2>&1
+  zsh $A net ci-a 2>/dev/null | grep -q "^allow *$ip:18080" && ok "airlock net learn turns recorded hosts into the list" || bad "airlock net learn turns recorded hosts into the list"
+  net remove $ip:18080
+
+  net mode enforce
+  out=$(inside "curl -sS -m 5 http://$ip:18080/" 2>&1)
+  [[ $out == *"airlock net ci-a allow $ip:18080"* && $out != *hello-from-web* ]] && ok "mode enforce: an unlisted host is refused, with the command that allows it" || bad "mode enforce: an unlisted host is refused, with the command that allows it (${${out//$'\n'/ }[1,160]})"
+  net allow $ip:18080
+  expect "mode enforce: a listed host works"                   yes "curl -fsS -m 5 http://$ip:18080/ | grep -q hello-from-web"
+  net deny $ip:18080
+  expect "a deny line wins"                                    no  "curl -fsS -m 5 http://$ip:18080/"
+  net remove $ip:18080
+  out=$(zsh $A run ci-a -- /bin/zsh -ic 'al net' </dev/null 2>&1)
+  [[ $out == *"mode     enforce"* && $out == *"$ip:18080"* ]] && ok "al net shows the mode and what was refused" || bad "al net shows the mode and what was refused (${${out//$'\n'/ }[1,200]})"
+  out=$(zsh $A run ci-a -- /bin/zsh -ic 'al net allow example.com' </dev/null 2>&1)
+  [[ $out == *"outside the sandbox"* ]] && ok "al net cannot change the list" || bad "al net cannot change the list"
+
+  # mode ask: the connection waits until someone outside decides
+  net mode ask
+  answer() {   # once|always|deny: answers the next question of ci-a from outside
+    local s line i
+    for i in {1..150}; do
+      for s in $state/ci-a.proxy.*.sock(N); do
+        line=$($PB ctl $s pending 2>/dev/null)
+        [[ $line == <->$'\t'* ]] && { $PB ctl $s decide ${line%%$'\t'*} $1 >/dev/null 2>&1; return }
+      done
+      sleep 0.1
+    done
+    return 1
+  }
+  asked=$(mktemp)
+  inside "curl -fsS -m 30 http://$ip:18080/" >$asked 2>&1 &
+  job=$!
+  answer once; wait $job
+  grep -q hello-from-web $asked && ok "mode ask: allowed from outside, the waiting connection goes on" || bad "mode ask: allowed from outside, the waiting connection goes on ($(head -c 160 $asked | tr '\n' ' '))"
+  inside "curl -fsS -m 30 http://$ip:18080/" >$asked 2>&1 &
+  job=$!
+  answer deny; wait $job
+  grep -q hello-from-web $asked && bad "mode ask: denied from outside" || ok "mode ask: denied from outside"
+  expect "mode ask: no answer counts as denied"                no  "curl -fsS -m 30 http://$ip:18080/"
+  inside "curl -fsS -m 30 http://$ip:18080/" >$asked 2>&1 &
+  job=$!
+  answer always; wait $job
+  if grep -q hello-from-web $asked && zsh $A net ci-a 2>/dev/null | grep -q "^allow *$ip:18080"; then ok "mode ask: 'always' is stored in the client's list"
+  else bad "mode ask: 'always' is stored in the client's list ($(head -c 160 $asked | tr '\n' ' '))"; fi
+  rm -f $asked
+  T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1 && ok "a change made by airlock itself needs no confirmation at the next start" || bad "a change made by airlock itself needs no confirmation at the next start"
+
+  # a list changed behind airlock's back is shown and needs a terminal to confirm
+  print -r -- "allow evil.example" >>$ra/.airlock/network
+  out=$(T 60 zsh $A run ci-a -- /usr/bin/true </dev/null 2>&1) && bad "a network list changed by hand is not used without confirmation" || {
+    [[ $out == *evil.example* ]] && ok "a network list changed by hand is not used without confirmation" || bad "a network list changed by hand is not used without confirmation (${${out//$'\n'/ }[1,160]})" }
+  net remove evil.example
+
+  sleep 3
+  pgrep -f "airlock-proxy.* --client ci-a " >/dev/null && bad "the proxy ends with its session" || ok "the proxy ends with its session"
+  ls $state/ci-a.proxy.*.sock(N) >/dev/null 2>&1 && bad "the proxy removes its control socket" || ok "the proxy removes its control socket"
+  net mode off
+  zsh $A profile ci-a | grep -q 'network-outbound' && bad "mode off removes the network rules from the profile" || ok "mode off removes the network rules from the profile"
+fi
+kill $web_pid 2>/dev/null; rm -rf $web
 
 print "== recovery file"
 rec=$(mktemp -u).enc

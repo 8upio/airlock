@@ -1,0 +1,20 @@
+#!/bin/zsh
+# Build airlock-proxy for both Mac architectures into libexec/.
+# The release workflow runs the same command; scripts/release builds again and
+# compares, so the flags here decide whether a release can be verified.
+#   scripts/build-proxy [output dir]
+emulate -L zsh; setopt err_exit pipe_fail
+cd ${0:A:h:h}
+out=${1:-$PWD/libexec}
+[[ $out == /* ]] || out=$PWD/$out
+command -v go >/dev/null || { print -ru2 -- "build-proxy: needs Go (https://go.dev/dl)"; exit 1 }
+# Always the compiler named in proxy/go.mod (Go fetches it if another one is
+# installed): the same source must give the same bytes on every machine.
+tc=$(sed -n 's/^toolchain //p' proxy/go.mod)
+[[ $tc == go<->.<->* ]] || { print -ru2 -- "build-proxy: no toolchain line in proxy/go.mod"; exit 1 }
+mkdir -p $out
+for arch in arm64 amd64; do
+  ( cd proxy && GOTOOLCHAIN=$tc GOFLAGS= CGO_ENABLED=0 GOOS=darwin GOARCH=$arch \
+      go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o $out/airlock-proxy-$arch . )
+done
+print -r -- "build-proxy: $tc -> $out/airlock-proxy-{arm64,amd64}"

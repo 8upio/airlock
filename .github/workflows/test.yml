@@ -29,6 +29,17 @@ jobs:
           for f in bin/airlock share/*.zsh share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
       - name: Repository scan tests
         run: zsh tests/scan.zsh
+      - name: Go version (the toolchain line of proxy/go.mod)
+        id: go
+        run: echo "v=$(sed -n 's/^toolchain go//p' proxy/go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.v }}
+          cache: false
+      - name: Proxy tests
+        run: cd proxy && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...
+      - name: Build the proxy
+        run: scripts/build-proxy
       - name: Integration tests
         run: zsh tests/integration.zsh
       - name: Profile (for debugging)

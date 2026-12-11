@@ -13,6 +13,7 @@
 #   airlock tools <client> <tool> default    back to the default mode
 #   airlock key <client>                 create/show the client's SSH key (copies .pub)
 #   airlock scan <client> [approve [repo...]]   files in the repos that run code by themselves; approve what you reviewed
+#   airlock net <client> [mode|allow|deny|remove|port|log|learn|watch]   which hosts the workspace may reach
 #   airlock secret <client>|--all show|backup|restore   volume password: show, copy to password manager, restore
 #   airlock secret export|import <file>  passphrase-encrypted recovery file of all volume passwords
 #   airlock time <client> [today|YYYY-MM] [--csv] [--round 15]   worked hours per day
@@ -45,6 +46,10 @@ AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 : ${AIRLOCK_BANNER:=1}                      # 0 = no banner when the shell starts
 : ${AIRLOCK_TIME:=1}                        # 0 = no time tracking
 : ${AIRLOCK_IDLE_MIN:=5}                    # time tracking: idle after N minutes without input
+: ${AIRLOCK_NET:=off}                       # network mode of clients that set none: off | log | ask | enforce
+: ${AIRLOCK_NET_DIALOG:=1}                  # 0 = no macOS dialog in mode ask (decide in: airlock net <client> watch)
+: ${AIRLOCK_NET_ASK_TIMEOUT:=30}            # mode ask: seconds until an unanswered connection counts as denied
+[[ $AIRLOCK_NET_ASK_TIMEOUT == <1-600> ]] || AIRLOCK_NET_ASK_TIMEOUT=30
 
 # ---------- helpers ---------------------------------------------------------
 
@@ -286,6 +291,7 @@ do_unmount() {
     die "unmount failed for $name. Still using it: ${who:-unknown}. Close those, or: airlock close -f $name"
   fi
   rmdir "$(mount_of $name)" 2>/dev/null || true
+  net_stop $name
   info "closed $name"
 }
 
@@ -509,9 +515,10 @@ ZSHRC
       token:*|*:shared) shr+=($t) ;;
     esac
   done
-  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" "update=$(cached_update)" "version=$AIRLOCK_VERSION" >"$a/zsh/status"
+  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" "update=$(cached_update)" "version=$AIRLOCK_VERSION" "net=$(net_mode $name)" >"$a/zsh/status"
 
   # SSH isolated: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
+  local sshf= nmode=$(net_mode $name) pb=$(proxy_bin)
   if [[ $(tool_mode ssh) == isolated ]]; then
     [[ -e $a/ssh/config ]] || cat >"$a/ssh/config" <<SSHCONF
 # SSH config for client '$name'. Used via ssh -F; ~/.ssh is not visible here.
@@ -524,14 +531,31 @@ Host *
   UserKnownHostsFile "$a/ssh/known_hosts"
   StrictHostKeyChecking accept-new
 SSHCONF
+    sshf=' -F "$AIRLOCK_ROOT/.airlock/ssh/config"'
+  fi
+  # Wrappers: the client's own config (ssh isolated) and, behind the network
+  # proxy, the way out through it. ssh does not look up the name itself then.
+  if [[ -n $sshf || $nmode != off ]]; then
     for t in ssh scp sftp; do
-      print -r -- "#!/bin/sh
-exec /usr/bin/$t -F \"\$AIRLOCK_ROOT/.airlock/ssh/config\" \"\$@\"" >"$a/bin/$t"
+      print -r -- '#!/bin/sh
+# Written by airlock on every start.
+if [ -n "$AIRLOCK_PROXY" ]; then
+  exec /usr/bin/'$t$sshf' -o "ProxyCommand=\"$AIRLOCK_ROOT/.airlock/bin/airlock-proxy\" connect %h %p" "$@"
+fi
+exec /usr/bin/'$t$sshf' "$@"' >"$a/bin/$t"
       chmod +x "$a/bin/$t"
     done
   else
     rm -f "$a/bin"/{ssh,scp,sftp}
   fi
+
+  # Network: the sandbox cannot read the airlock install, so it gets its own
+  # copy of the proxy binary (for ssh) and of the defaults (for `al net`).
+  if [[ $nmode != off && -n $pb ]]; then
+    cmp -s "$pb" "$a/bin/airlock-proxy" || { cp -f "$pb" "$a/bin/airlock-proxy.new" && chmod 755 "$a/bin/airlock-proxy.new" && mv -f "$a/bin/airlock-proxy.new" "$a/bin/airlock-proxy" }
+  fi
+  f=$(net_defaults)
+  if [[ -n $f ]]; then cp -f "$f" "$a/zsh/net-defaults"; else : >"$a/zsh/net-defaults"; fi
 }
 
 ensure_key() {
@@ -678,6 +702,21 @@ gen_profile() {
   print -r -- ";; ... and the client volume, read-write"
   print -r -- "(allow file-read-data file-write* (subpath $(sb_quote ${root:A})))"
 
+  # Connecting to a Unix socket is a network operation; the file rules above do
+  # not cover it. Without this a workspace reaches every socket in your home:
+  # Docker, password-manager and gpg agents, airlock's own control sockets.
+  print -r -- ";; no Unix sockets under /Users or /Volumes ..."
+  print -r -- "(deny network-outbound (subpath \"/Users\") (subpath \"/Volumes\"))"
+  print -r -- ";; ... except those of shared tools and of the client volume"
+  print -r -- "(allow network-outbound"
+  for p in $ro $rw; do sb_path $p; done
+  print -r -- "  (subpath $(sb_quote ${root:A}))"
+  print -r -- ")"
+  if [[ $(tool_mode ssh) == isolated ]]; then
+    print -r -- ";; ssh isolated: not the ssh-agent of your login session either"
+    print -r -- "(deny network-outbound (regex #\"^/private/(var/run|tmp)/com\\.apple\\.launchd\\.[^/]+/Listeners\$\"))"
+  fi
+
   # The workspace must not change what airlock reads OUTSIDE the sandbox on the
   # next start (tools, allow-read, secrets.env, network, ...): that would let it
   # widen its own permissions. Only its own data under .airlock stays writable.
@@ -700,6 +739,18 @@ gen_profile() {
   if [[ $(tool_mode clipboard) == isolated ]]; then
     print -r -- ";; no clipboard (airlock share <client> clipboard turns it on)"
     print -r -- "(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
+  fi
+  if [[ $(net_mode $name) != off ]]; then
+    # Order matters here (found by trying, like everything about Seatbelt): with
+    # the path rule after the ip rules, the allow for the proxy port stops working.
+    print -r -- ";; network (F6). No name lookups from inside: the proxy resolves names, and lookups would be a way out"
+    print -r -- "(deny network-outbound (literal \"/private/var/run/mDNSResponder\"))"
+    print -r -- ";; out only through this session's airlock-proxy, which decides by host name"
+    print -r -- "(deny network-outbound (remote ip \"*:*\"))"
+    [[ -n ${NET_PORT:-} ]] && print -r -- "(allow network-outbound (remote ip \"localhost:$NET_PORT\"))"
+    for p in ${(f)"$(net_ports $name)"}; do
+      print -r -- "(allow network-outbound (remote ip \"localhost:$p\"))   ; airlock net $name port $p"
+    done
   fi
 }
 
@@ -830,6 +881,284 @@ cmd_scan() {   # client [approve [-y] [repo...]]
   info "approved ${#todo} files of '$n'"
 }
 
+# ---------- network (F6) ----------------------------------------------------
+#
+# With a network mode other than `off` a workspace session gets its own
+# airlock-proxy outside the sandbox, and the Seatbelt profile allows outbound
+# connections to that proxy only (plus local ports the client lists). The
+# proxy decides by host name and port:
+#   log      unknown hosts pass and are recorded
+#   ask      unknown hosts wait for your decision (airlock net <client> watch, or a dialog)
+#   enforce  unknown hosts are refused and recorded
+# The list is <client>/.airlock/network, read-only inside the sandbox:
+#   mode enforce
+#   allow example.com          ports 80 and 443
+#   allow *.example.com:22     every subdomain, one port (":*" = any port)
+#   deny tracker.example.com   wins over every allow, also over the defaults
+#   port 3000                  a local port the workspace may reach directly
+# share/network.defaults (or network.defaults next to the config) holds allow
+# lines for every client.
+
+NET_PORT= NET_TOKEN=
+
+net_file() { print -r -- "$(mount_of $1)/.airlock/network" }
+
+net_defaults() {   # -> the file with allow lines for every client, if there is one
+  local f
+  for f in "${AIRLOCK_CONFIG:h}/network.defaults" "${AIRLOCK_SELF:h:h}/share/network.defaults"; do
+    [[ -f $f && -r $f ]] && { print -r -- $f; return 0 }
+  done
+  return 0
+}
+
+net_mode() {   # client -> off | log | ask | enforce
+  local f=$(net_file $1) m=
+  if [[ -f $f && ! -L $f ]]; then
+    m=$(awk '{ sub(/#.*/, "") } $1 == "mode" { m = ($2 == "" ? "?" : $2) } END { print m }' "$f" 2>/dev/null) || m=
+  fi
+  [[ -n $m ]] || m=$AIRLOCK_NET
+  [[ $m == (off|log|ask|enforce) ]] || m=enforce   # anything unclear is read strictly
+  print -r -- $m
+}
+
+net_ports() {   # client -> local ports the workspace may reach directly
+  local f=$(net_file $1)
+  [[ -f $f && ! -L $f ]] || return 0
+  awk '{ sub(/#.*/, "") } $1 == "port" && NF == 2 && $2 ~ /^[1-9][0-9]*$/ && $2 <= 65535 { print $2 }' "$f" 2>/dev/null | sort -un
+}
+
+proxy_path() {
+  local arch=$(uname -m)
+  [[ $arch == x86_64 ]] && arch=amd64
+  print -r -- "${AIRLOCK_SELF:h:h}/libexec/airlock-proxy-$arch"
+}
+proxy_bin() { local b=$(proxy_path); [[ -x $b ]] && print -r -- $b; return 0 }
+
+net_socks() {   # client -> control sockets of the proxies that are running
+  local s bin=$(proxy_bin)
+  [[ -n $bin ]] || return 0
+  for s in "$STATE_DIR/$1".proxy.*.sock(N); do
+    if "$bin" ctl "$s" status &>/dev/null; then print -r -- $s; else rm -f "$s" "$s.key"; fi
+  done
+  return 0
+}
+
+net_stop() {   # client: ends its proxies (after the volume is gone)
+  local s bin=$(proxy_bin)
+  for s in "$STATE_DIR/$1".proxy.*.sock(N); do
+    [[ -n $bin ]] && "$bin" ctl "$s" stop &>/dev/null || true
+    rm -f "$s" "$s.key"
+  done
+  return 0
+}
+
+# Starts the proxy of this session and sets NET_PORT and NET_TOKEN. The proxy
+# ends when this process ($$, which becomes the sandboxed command) is gone. It
+# runs in / and keeps no file of the volume open, so it never blocks unmount.
+net_start() {   # client
+  local name=$1 mode=$(net_mode $1) a=$(mount_of $1)/.airlock
+  NET_PORT= NET_TOKEN=
+  [[ $mode == off ]] && return 0
+  local bin=$(proxy_bin)
+  [[ -n $bin ]] || die "network mode '$mode' of $name needs airlock-proxy, which is missing ($(proxy_path)).
+  In a checkout: scripts/build-proxy (needs Go). To start without network control: airlock net $name mode off"
+  mkdir -p "$STATE_DIR"
+  local out=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.net.XXXXXX") line= i errlog=$AIRLOCK_LOG d=$(net_defaults)
+  { : >>"$errlog" } 2>/dev/null || errlog=/dev/null
+  local -a opt=(--client $name --rules "$a/network" --mode $mode --log "$a/net.log"
+                --socket "$STATE_DIR/$name.proxy.$$.sock" --parent $$ --airlock "$AIRLOCK_SELF"
+                --ask-timeout "${AIRLOCK_NET_ASK_TIMEOUT}s")
+  [[ -n $d ]] && opt+=(--defaults "$d")
+  [[ $AIRLOCK_NET_DIALOG == 0 ]] && opt+=(--dialog=false)
+  ( cd / && exec "$bin" serve $opt ) >"$out" 2>>"$errlog" </dev/null &!
+  for i in {1..50}; do
+    line=$(<"$out")
+    [[ $line == ready\ * ]] && break
+    sleep 0.1
+  done
+  rm -f "$out"
+  [[ $line =~ '^ready ([0-9]+) ([0-9a-f]+)$' ]] || die "airlock-proxy did not start (see $AIRLOCK_LOG)"
+  NET_PORT=$match[1] NET_TOKEN=$match[2]
+}
+
+net_rule() {   # text -> the rule as it is stored, or dies
+  local r=${1:l} p
+  r=${r#*://}; r=${r%%/*}
+  [[ $r =~ '^(\*\.)?[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:([0-9]+|\*))?$' && $r != *..* ]] \
+    || die "not a host: '$1' (examples: example.com, *.example.com, example.com:22, example.com:*)"
+  if [[ $r == *:<-> ]]; then
+    p=${r##*:}
+    [[ $p != 0* ]] && (( p >= 1 && p <= 65535 )) || die "not a port: '$p'"
+  fi
+  print -r -- $r
+}
+
+net_drop() {   # word [value]: removes those lines from the caller's $lines
+  local -a keep=() w
+  local l
+  for l in $lines; do
+    w=(${=${l%%\#*}})
+    if [[ ${w[1]:-} == $1 && ( -z ${2:-} || ${(L)w[2]:-} == $2 ) ]]; then continue; fi
+    keep+=("$l")
+  done
+  lines=($keep)
+}
+
+net_save() {   # client line...: replaces the client's list
+  local name=$1 f=$(net_file $1); shift
+  [[ -L $f ]] && die "$f must not be a symlink"
+  print -rl -- "$@" >"$f.new.$$"
+  mv -f "$f.new.$$" "$f"
+  control_trust $name
+}
+
+cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | port [remove] N... | log [N] | learn | watch]
+  local n=${1:-}; valid_name $n; shift
+  local sub=${1:-list}; (( $# )) && shift
+  do_mount $n
+  local a=$(mount_of $n)/.airlock f=$(net_file $n) x r mode=$(net_mode $n) bin=$(proxy_bin)
+  local -a lines=() w
+  [[ -f $f && ! -L $f ]] && lines=(${(f)"$(<$f)"})
+  (( ${#lines} )) || lines=("# Network rules of client '$n'. Change them with: airlock net $n ...")
+
+  case $sub in
+    list|ls)
+      local own="default, AIRLOCK_NET"
+      for x in $lines; do w=(${=${x%%\#*}}); [[ ${w[1]:-} == mode ]] && own="set for $n"; done
+      print -r -- "mode     $mode  ($own)"
+      [[ $mode == off ]] && print -r -- "         the network is open: the list below has no effect. Start with: airlock net $n mode log"
+      local d=$(net_defaults)
+      for x in $lines; do
+        w=(${=${x%%\#*}})
+        [[ ${w[1]:-} == (allow|deny|port) && ${#w} == 2 ]] && printf '%-8s %s\n' $w[1] $w[2]
+      done
+      if [[ -n $d ]]; then
+        for x in ${(f)"$(<$d)"}; do
+          w=(${=${x%%\#*}})
+          [[ ${w[1]:-} == allow && ${#w} == 2 ]] && printf '%-8s %-32s (for every client)\n' allow $w[2]
+        done
+      fi
+      local -a socks=(${(f)"$(net_socks $n)"})
+      print -r -- "sessions ${#socks} running" ;;
+    mode)
+      (( $# == 1 )) && [[ $1 == (off|log|ask|enforce) ]] || die "usage: airlock net $n mode off|log|ask|enforce"
+      net_drop mode
+      net_save $n $lines "mode $1"
+      info "network mode of $n: $1"
+      if [[ $mode == off || $1 == off ]]; then info "takes effect in the next airlock shell/open for $n"
+      else info "open shells of $n use it from now on"; fi
+      [[ $1 != off && -z $bin ]] && warn "airlock-proxy is missing ($(proxy_path)): $n will not start until it is there. In a checkout: scripts/build-proxy"
+      return 0 ;;
+    allow|deny)
+      (( $# )) || die "usage: airlock net $n $sub <host[:port]>..."
+      for x in "$@"; do
+        r=$(net_rule "$x")
+        net_drop allow $r; net_drop deny $r
+        lines+=("$sub $r")
+        info "$sub $r"
+      done
+      net_save $n $lines
+      [[ $mode == off ]] && info "the network mode of $n is off: this has no effect until 'airlock net $n mode log|ask|enforce'"
+      return 0 ;;
+    remove|rm)
+      (( $# )) || die "usage: airlock net $n remove <host[:port]>..."
+      for x in "$@"; do r=$(net_rule "$x"); net_drop allow $r; net_drop deny $r; info "removed $r"; done
+      net_save $n $lines ;;
+    port)
+      local del=
+      [[ ${1:-} == (remove|rm) ]] && { del=1; shift }
+      (( $# )) || die "usage: airlock net $n port [remove] <local port>..."
+      for x in "$@"; do
+        [[ $x == <1-65535> && $x != 0* ]] || die "not a port: '$x'"
+        net_drop port $x
+        [[ -n $del ]] || lines+=("port $x")
+      done
+      net_save $n $lines
+      info "takes effect in the next airlock shell/open for $n" ;;
+    log)
+      local log=$a/net.log
+      [[ -f $log && ! -L $log ]] || { info "nothing recorded yet for $n"; return 0 }
+      [[ ${1:-40} == <1-> ]] || die "usage: airlock net $n log [lines]"
+      tail -n ${1:-40} "$log" | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '{ printf "%s  %-9s %-40s %s\n", $1, $2, $3, $4 }' ;;
+    learn)
+      local log=$a/net.log ans count target rule changed=
+      [[ -f $log && ! -L $log ]] || die "nothing recorded yet for $n (the log fills in mode log)"
+      local -A asked=()
+      local -a dopt=()
+      x=$(net_defaults); [[ -n $x ]] && dopt=(--defaults "$x")
+      for x in ${(f)"$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$log" | awk -F'\t' '$2 == "log" || $2 == "ask-allow" { c[$3]++ } END { for (t in c) print c[t] "\t" t }' | sort -rn)"}; do
+        count=${x%%$'\t'*} target=${x#*$'\t'}
+        rule=$target
+        [[ $target == *:(80|443) ]] && rule=${target%:*}
+        [[ $rule =~ '^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]+)?$' ]] || continue
+        (( ${+asked[$rule]} )) && continue
+        asked[$rule]=1
+        if [[ -n $bin ]]; then
+          r=$("$bin" check $dopt --rules "$f" "${target%:*}" "${target##*:}" 2>/dev/null) || r=
+          [[ $r == unknown* ]] || continue
+        fi
+        print -n -- "  $rule  ($count connections)   [a]llow  [d]eny  [s]kip  [q]uit: "
+        read -r ans || break
+        case $ans in
+          a*) net_drop deny $rule; lines+=("allow $rule"); changed=1 ;;
+          d*) net_drop allow $rule; lines+=("deny $rule"); changed=1 ;;
+          q*) break ;;
+        esac
+      done
+      (( ${#asked} )) || info "the log of $n holds no host that was let through unlisted"
+      if [[ -n $changed ]]; then
+        net_save $n $lines
+        info "list of $n updated. When it is complete: airlock net $n mode enforce"
+      else
+        info "nothing changed"
+      fi ;;
+    watch)
+      [[ -t 0 && -t 1 ]] || die "airlock net $n watch needs a terminal"
+      [[ -n $bin ]] || die "airlock-proxy is missing ($(proxy_path))"
+      local key s qs qid how
+      local -a socks pend
+      while true; do
+        socks=(${(f)"$(net_socks $n)"}) pend=() qs= qid=
+        for s in $socks; do
+          for x in ${(f)"$("$bin" ctl "$s" pending 2>/dev/null)"}; do
+            w=("${(@ps:\t:)x}")
+            (( ${#w} == 3 )) || continue
+            pend+=("$w[2]  (${w[3]} s left)")
+            [[ -z $qs ]] && qs=$s qid=$w[1]
+          done
+        done
+        print -n -- $'\e[H\e[2J'
+        print -r -- "airlock net $n watch    mode $(net_mode $n)    ${#socks} session(s)    q quits"
+        print
+        if (( ${#pend} )); then
+          print -r -- "waiting for your decision:"
+          print -r -- "  > $pend[1]"
+          for x in $pend[2,-1]; do print -r -- "    $x"; done
+          print
+          print -r -- "  [a] allow always    [o] allow for this session    [d] deny"
+        else
+          print -r -- "nothing is waiting"
+        fi
+        print
+        if (( ${#socks} )); then
+          print -r -- "recent:"
+          "$bin" ctl "$socks[1]" recent 2>/dev/null | tail -n 12 | awk -F'\t' '{ printf "  %s  %-9s %s\n", $1, $2, $3 }'
+        fi
+        key=
+        read -s -k 1 -t 1 key || true
+        how=
+        case $key in
+          q) break ;;
+          a) how=always ;;
+          o) how=once ;;
+          d) how=deny ;;
+        esac
+        [[ -n $how && -n $qs ]] && { "$bin" ctl "$qs" decide $qid $how &>/dev/null || true }
+      done ;;
+    *) die "usage: airlock net <client> [list | mode off|log|ask|enforce | allow <host>... | deny <host>... | remove <host>... | port [remove] <n>... | log [lines] | learn | watch]" ;;
+  esac
+}
+
 sandbox_exec() {   # name cmd...
   local name=$1; shift
   local root=$(mount_of $name)
@@ -838,6 +1167,7 @@ sandbox_exec() {   # name cmd...
   control_check $name
   ensure_layout $name
   ensure_keychain $name
+  net_start $name
   local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
   gen_profile $name >"$profile"
 
@@ -862,6 +1192,16 @@ sandbox_exec() {   # name cmd...
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
   [[ $(tool_mode ssh) == isolated ]] && env+=(GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'" SSH_AUTH_SOCK=)
+
+  # Network: everything goes through this session's proxy. The address carries
+  # the session token, so it is exported and not written into an argument list.
+  env+=(AIRLOCK_NET=$(net_mode $name))
+  if [[ -n $NET_PORT ]]; then
+    local purl=http://airlock:$NET_TOKEN@127.0.0.1:$NET_PORT pv
+    for pv in HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy AIRLOCK_PROXY; do export $pv=$purl; done
+    export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+    env+=(NODE_USE_ENV_PROXY=1 GIT_SSH_COMMAND="'$a/bin/ssh'")
+  fi
 
   # Toolchains installed in the real home keep pointing there.
   if [[ $(tool_mode rust) != isolated && -d $HOME/.rustup ]]; then
@@ -902,9 +1242,11 @@ sandbox_exec() {   # name cmd...
 
 # ---------- terminal --------------------------------------------------------
 
-open_terminal() {
+open_terminal() {   # client [watch]: a window with the workspace shell, or with its network questions
   local name=$1
-  local cmd="'$AIRLOCK_SELF' shell $name"
+  local -a args=(shell $name)
+  [[ ${2:-} == watch ]] && args=(net $name watch)
+  local cmd="'$AIRLOCK_SELF' $args"
   case $AIRLOCK_TERMINAL in
     terminal)
       osascript -e "tell application \"Terminal\" to do script \"$cmd\"" \
@@ -913,7 +1255,7 @@ open_terminal() {
       osascript -e "tell application \"iTerm\" to create window with default profile command \"$cmd\"" \
                 -e 'tell application "iTerm" to activate' >/dev/null ;;
     ghostty)
-      open -na Ghostty --args --title="airlock: $name" -e "$AIRLOCK_SELF" shell "$name" ;;
+      open -na Ghostty --args --title="airlock: $name" -e "$AIRLOCK_SELF" $args ;;
     *) die "unknown AIRLOCK_TERMINAL=$AIRLOCK_TERMINAL" ;;
   esac
 }
@@ -943,7 +1285,12 @@ cmd_new() {
   fi
 }
 
-cmd_open()  { local n=${1:-}; valid_name $n; do_mount $n; open_terminal $n }
+cmd_open() {
+  local n=${1:-}; valid_name $n; do_mount $n; open_terminal $n
+  # mode ask: a second window where you decide, outside the sandbox
+  [[ $(net_mode $n) == ask && -n $(proxy_bin) ]] && open_terminal $n watch
+  return 0
+}
 cmd_shell() { local n=${1:-}; valid_name $n; do_mount $n; sandbox_exec $n "$AIRLOCK_SHELL" -l }
 
 cmd_run() {
@@ -1060,6 +1407,9 @@ cmd_doctor() {
     print "    airlock secret --all backup bw      (Bitwarden)   or   ... backup op   (1Password)"
     ok=0
   fi
+  if [[ -n $(proxy_bin) ]]; then print "✓ airlock-proxy (network control: airlock net <client>)"
+  else print "– airlock-proxy not built: network control is unavailable (in a checkout: scripts/build-proxy)"; fi
+  print "network:  $AIRLOCK_NET for clients that set no mode"
   print "terminal: $AIRLOCK_TERMINAL"
   print "tools:    ${#TOOL_NAMES} in registry"
   (( ok ))
@@ -1343,7 +1693,7 @@ cmd_time() {
   return 0
 }
 
-usage() { sed -n '2,23p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,24p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -1364,6 +1714,7 @@ main() {
     share)        cmd_share "$@" ;;
     key)          cmd_key "$@" ;;
     scan)         cmd_scan "$@" ;;
+    net)          cmd_net "$@" ;;
     secret)       cmd_secret "$@" ;;
     time)         cmd_time "$@" ;;
     autolock)     cmd_autolock "$@" ;;

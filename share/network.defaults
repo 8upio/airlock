@@ -1,0 +1,29 @@
+# Hosts every client may reach once its network mode is not `off`.
+# Your own version: copy this file to ~/.config/airlock/network.defaults.
+# One client without one of them: airlock net <client> deny <host>
+#
+# A host on this list can also receive data (a gist, a package upload, a
+# prompt). Keep it short.
+
+# GitHub
+allow github.com
+allow github.com:22
+allow api.github.com
+allow codeload.github.com
+allow objects.githubusercontent.com
+allow raw.githubusercontent.com
+
+# Claude Code
+allow api.anthropic.com
+allow claude.ai
+allow platform.claude.com
+
+# package registries
+allow registry.npmjs.org
+allow pypi.org
+allow files.pythonhosted.org
+allow crates.io
+allow static.crates.io
+allow index.crates.io
+allow proxy.golang.org
+allow sum.golang.org

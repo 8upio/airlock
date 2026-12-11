@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 airlock is a macOS-only zsh CLI: one encrypted APFS sparsebundle per client, mounted at `~/clients/<client>`, with every shell started inside a generated Seatbelt (`sandbox-exec`) profile so the client's processes (Claude Code included) cannot see other clients or the real `$HOME`. README.md is the user documentation; docs/ROADMAP.md lists planned work; docs/SECURITY-PLAN.md holds the threat model, the findings (F1, F2, …) and the staged hardening plan. Security changes should reference the finding they address.
 
-There is no build step and no dependencies to install. Everything is plain zsh.
+Everything is plain zsh with no dependencies, except `airlock-proxy` (`proxy/`, Go, standard library only), which `scripts/build-proxy` compiles into `libexec/`. Only network control (`airlock net`) needs it.
 
 ## Checks
 
@@ -18,6 +18,9 @@ zsh bin/airlock help >/dev/null && zsh bin/airlock version
 mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generated Seatbelt profile
 # repository scan tests, run anywhere and touch nothing outside a temp dir (CI: test.yml)
 zsh tests/scan.zsh
+# the network proxy: Go tests run anywhere; build-proxy writes libexec/ (git-ignored), needed by the integration tests
+(cd proxy && gofmt -l . && go vet ./... && go test ./...)
+scripts/build-proxy
 # integration tests, real Mac only (CI: test.yml on macos-latest)
 zsh tests/integration.zsh
 ```
@@ -32,6 +35,7 @@ zsh tests/integration.zsh
 - `share/workspace.zsh`: the `airlock`/`al` function used **inside** a workspace shell (`pull`, `status`, `clone`, `note`, `time`, …). Separate from `bin/airlock`.
 - `share/banner.zsh`: start banner shown in workspace shells.
 - `share/scan.zsh`: repository scan (F7). Used in three places: sourced inside the workspace (`al scan`, banner count), sourced by `bin/airlock` for `_al_scan_status` / `_al_scan_print`, and its collecting part `_al_scan_raw` is run by `airlock scan` **inside** the client's sandbox. Approvals live in `~/.config/airlock/state/<client>.scan`; the workspace only gets the read-only copy `.airlock/zsh/scan-approved`.
+- `proxy/`: `airlock-proxy` (F6). One process per workspace session, started by `net_start` outside the sandbox; `rules.go` reads `<client>/.airlock/network` plus `share/network.defaults`, `proxy.go` decides and forwards, `main.go` has the subcommands (`serve`, `ctl` for the control socket, `connect` for ssh inside the sandbox, `check`). The zsh side is the section "network (F6)" in `bin/airlock` (`net_mode`, `net_start`, `cmd_net`). The mode is parsed twice, in zsh (`net_mode`) and in Go (`loadRules`): keep them in step, both read anything unclear as `enforce`.
 - `share/tools.conf`: tool registry (`name default kind paths`), overridable via `~/.config/airlock/tools.conf`.
 - `share/completions/_airlock`: zsh completion, `get.sh` / `install.sh`: installers, `raycast/`: Raycast script commands.
 
@@ -40,12 +44,16 @@ zsh tests/integration.zsh
 1. `ensure_layout` regenerates `<client>/.airlock/` on **every** start: applies tool modes (`apply_tools`), writes `zsh/.zshrc` etc. from a heredoc, and **copies** `share/banner.zsh` and `share/workspace.zsh` into `<client>/.airlock/zsh/`. The sandbox cannot read the airlock checkout or the registry, so anything the in-sandbox code needs must be copied or snapshotted there (see `zsh/status`).
 2. If control files (`tools`, `allow-read`, `secrets.env`, `network`, …) changed since the last start, airlock shows the change and asks for confirmation (`control_sums` / `control_trust`, checksums in `~/.config/airlock/state/<client>.sums`).
 3. `ensure_keychain` (tool `keychain` isolated, the default): creates `<client>/.airlock/home/Library/Keychains/airlock.keychain-db` on the first start, rewrites the plist in the client home that makes it the default keychain, and unlocks it through `security -i` on stdin. `do_unmount` locks it again.
-4. `gen_profile` writes the Seatbelt profile: `allow default`, deny `file-read-data file-write*` under `/Users` and `/Volumes`, then allow back the shared-ro tool paths, shared-rw paths, `allow-read` extras and the client volume. After that: `.airlock/` is read-only except `home`, `claude`, `time`, `tmp`, `zsh_history`, `gitconfig` and `ssh/known_hosts`; signals only within the same sandbox; no AppleEvents; no clipboard unless the `clipboard` tool is shared; `.airlock/keychain.pw` is unreadable.
-5. The command is wrapped in env (`HOME=<client>/.airlock/home`, `ZDOTDIR`, `GIT_CONFIG_GLOBAL`, `CLAUDE_CONFIG_DIR`, …), then secrets from `secrets.env` (`op run` for `op://` refs, resolved **outside** the sandbox), then outermost an `env -u` that scrubs password-manager sessions.
+4. `net_start` (network mode other than `off`): starts `airlock-proxy` in `/` with `--parent $$` and reads port and token from its first output line. `$$` is the process that becomes the sandboxed command, so the proxy ends with the session.
+5. `gen_profile` writes the Seatbelt profile: `allow default`, deny `file-read-data file-write*` under `/Users` and `/Volumes`, then allow back the shared-ro tool paths, shared-rw paths, `allow-read` extras and the client volume. After that: `.airlock/` is read-only except `home`, `claude`, `time`, `tmp`, `zsh_history`, `gitconfig` and `ssh/known_hosts`; signals only within the same sandbox; no AppleEvents; no clipboard unless the `clipboard` tool is shared; `.airlock/keychain.pw` is unreadable.
+6. The command is wrapped in env (`HOME=<client>/.airlock/home`, `ZDOTDIR`, `GIT_CONFIG_GLOBAL`, `CLAUDE_CONFIG_DIR`, …), then secrets from `secrets.env` (`op run` for `op://` refs, resolved **outside** the sandbox), then outermost an `env -u` that scrubs password-manager sessions.
 
 ### Invariants to keep
 
 - **Seatbelt operation names must match**: a rule naming a specific operation beats a wildcard regardless of order (`file-read-data` beats `file-read*`). Every `allow` that re-opens a denied path must name the same operations as the deny. The CI smoke test greps for the exact deny line.
+- **Seatbelt rule order matters for network rules**: the path rule for mDNSResponder must come before the ip rules, or the allow for the proxy port stops working. Change that block only with the macOS runner as judge.
+- File rules do not cover Unix sockets: connecting is `network-outbound`. A new socket airlock creates outside the sandbox belongs under `/Users` (denied for workspaces) and, if it takes commands, needs a key as the proxy's control socket has.
+- The proxy must never connect to this Mac's own addresses except on ports the client lists (`localRefused` in `proxy.go`): it runs outside the sandbox.
 - `sb_path` also emits the resolved (`:A`) path when it differs, since Seatbelt matches real paths.
 - A workspace must not be able to widen its own permissions: anything airlock reads **outside** the sandbox on the next start stays read-only inside it. New writable paths under `.airlock/` need a reason and a test.
 - Secrets never go through argv (visible in `ps`): volume passwords reach `security` / `op` via stdin, the recovery passphrase via a file descriptor. The integration test samples `ps` to check this.
@@ -66,7 +74,7 @@ zsh tests/integration.zsh
 
 ## When adding or changing a subcommand
 
-- Host CLI: add `cmd_<name>` and a case in `main`; the help text is the header comment of `bin/airlock` (`usage` prints lines 2–22 with `sed`, so keep the header within that range or adjust `usage`).
+- Host CLI: add `cmd_<name>` and a case in `main`; the help text is the header comment of `bin/airlock` (`usage` prints lines 2–24 with `sed`, so keep the header within that range or adjust `usage`).
 - In-workspace command: `share/workspace.zsh`.
 - Update `share/completions/_airlock` and the README.
 - Sandbox or isolation changes: add an `expect` line to `tests/integration.zsh`.
@@ -74,7 +82,7 @@ zsh tests/integration.zsh
 
 ## Releasing
 
-Bump `AIRLOCK_VERSION` in `bin/airlock`, commit, push `main`, then run `scripts/release` (don't tag by hand). It tags, waits for CI to publish a **pre-release** (the workflow fails if the tag does not match `AIRLOCK_VERSION`), checks that the package is identical to the tagged commit, signs it with the maintainer's SSH key via the 1Password agent (Touch ID), uploads `airlock.tar.gz.sig` and only then marks it latest. Signing needs the user at the keyboard: don't run `scripts/release` on your own.
+Bump `AIRLOCK_VERSION` in `bin/airlock`, commit, push `main`, then run `scripts/release` (don't tag by hand). It tags, waits for CI to publish a **pre-release** (the workflow fails if the tag does not match `AIRLOCK_VERSION`), checks that the package is identical to the tagged commit, signs it with the maintainer's SSH key via the 1Password agent (Touch ID), uploads `airlock.tar.gz.sig` and only then marks it latest. Before signing it also rebuilds `airlock-proxy` from the tag and compares the bytes, so it needs Go; the compiler is pinned by the `toolchain` line in `proxy/go.mod` (bump it on purpose, never as a side effect). Signing needs the user at the keyboard: don't run `scripts/release` on your own.
 
 The public key lives in two places that must agree: `share/release-key.pub` and `RELEASE_KEY=` in `get.sh`; `scripts/set-release-key` updates both. `get.sh` and `airlock update` refuse unsigned or wrongly signed packages (`airlock verify <package> <sig>` checks one by hand). Releases also carry a build-provenance attestation.
 

@@ -186,6 +186,25 @@ airlock() {
         print "approving happens outside the sandbox: run 'airlock scan $AIRLOCK approve' in a normal terminal."; return 1
       fi
       _al_scan "$@" ;;
+    net)
+      local nf=$AIRLOCK_ROOT/.airlock/network nd=$AIRLOCK_ROOT/.airlock/zsh/net-defaults nl=$AIRLOCK_ROOT/.airlock/net.log
+      if [[ -n ${1:-} ]]; then
+        print "the network list is changed outside the sandbox: run 'airlock net $AIRLOCK $*' in a normal terminal."; return 1
+      fi
+      print "mode     ${AIRLOCK_NET:-off}"
+      if [[ ${AIRLOCK_NET:-off} == off ]]; then
+        print "         the network is open. Outside: airlock net $AIRLOCK mode log"; return 0
+      fi
+      [[ -r $nf ]] && awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny" || $1 == "port") && NF == 2 { printf "%-8s %s\n", $1, $2 }' $nf
+      [[ -r $nd ]] && awk '{ sub(/#.*/, "") } $1 == "allow" && NF == 2 { printf "%-8s %-32s (for every client)\n", $1, $2 }' $nd
+      if [[ -r $nl ]]; then
+        local -a blocked=(${(f)"$(LC_ALL=C tr -d '\000-\010\013-\037\177' <$nl | awk -F'\t' '$2 == "deny" || $2 == "ask-deny" || $2 == "local" { n[$3]++; last[$3] = $1 } END { for (t in n) printf "%s  %-40s %d times\n", last[t], t, n[t] }' | sort | tail -n 15)"})
+        if (( ${#blocked} )); then
+          print; print "refused (last time, target):"
+          print -rl -- "  ${^blocked}"
+          print "to allow one, outside the sandbox: airlock net $AIRLOCK allow <host>"
+        fi
+      fi ;;
     banner) [[ -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ;;
     open|shell|close|c|new|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
       print "'airlock $sub' needs the Mac outside the sandbox: run it in a normal terminal."
@@ -205,6 +224,7 @@ airlock commands in this workspace:
   time              hours today / this week / this month, today's notes
   key               show and copy this workspace's SSH public key
   scan [repo]       files in the repos that run code by themselves (hooks, MCP, .envrc, …)
+  net               network mode, allowed hosts, what was refused
   env               workspace, isolated/shared tools, secret names
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
@@ -218,7 +238,7 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'scan:files that run code by themselves' 'env:workspace settings' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
   elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})

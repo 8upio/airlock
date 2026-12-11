@@ -44,12 +44,20 @@ tar -xzf $tmp/airlock.tar.gz -C $tmp/pkg
 git archive $tag | tar -x -C $tmp/src
 pkg=($tmp/pkg/airlock-*(N/)); (( ${#pkg} == 1 )) || die "unexpected archive layout"
 [[ $(<$pkg/VERSION) == $tag ]] || die "VERSION in the package is $(<$pkg/VERSION), not $tag"
+# airlock-proxy is the one thing in the package that is built. Build it again
+# here from the tagged source, with the pinned Go toolchain and the same flags:
+# the result must be the same bytes.
+command -v go >/dev/null || die "needs Go to rebuild airlock-proxy for the comparison (https://go.dev/dl)"
+say "rebuilding airlock-proxy from $tag"
+zsh $tmp/src/scripts/build-proxy $tmp/src/libexec >/dev/null || die "could not build airlock-proxy from $tag"
+[[ -f $pkg/libexec/airlock-proxy-arm64 && -f $pkg/libexec/airlock-proxy-amd64 ]] || die "the package has no airlock-proxy"
 ( cd $pkg && find . -type f ! -name VERSION | sort ) >$tmp/files
 while read -r f; do
   [[ -f $tmp/src/$f ]] || die "package contains a file that is not in the repository: $f"
-  cmp -s $pkg/$f $tmp/src/$f || die "package differs from the repository: $f"
+  cmp -s $pkg/$f $tmp/src/$f || die "package differs from the repository: $f
+  (for libexec/airlock-proxy-*: CI built with $(grep -m1 '^toolchain' proxy/go.mod), here: go version says $(go version))"
 done <$tmp/files
-say "$(wc -l <$tmp/files | tr -d ' ') files identical"
+say "$(wc -l <$tmp/files | tr -d ' ') files identical, airlock-proxy rebuilt to the same bytes"
 
 say "signing (confirm in 1Password)"
 agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"

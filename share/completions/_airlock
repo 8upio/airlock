@@ -34,6 +34,7 @@ _airlock() {
     'share:pass tools through from your real home'
     'key:create/show the client SSH key'
     'scan:files in the repos that run code by themselves; approve them'
+    'net:which hosts a workspace may reach (mode, allow, deny, log, learn, watch)'
     'time:worked hours per day'
     'autolock:lock workspaces on screen lock (on|off|status)'
     'update:update airlock'
@@ -65,6 +66,20 @@ _airlock() {
         3) _airlock_clients ;;
         4) compadd approve ;;
         *) compadd -- -y ;;
+      esac ;;
+    net)
+      case $CURRENT in
+        3) _airlock_clients ;;
+        4) local -a n=('list:mode and list' 'mode:off, log, ask or enforce' 'allow:allow a host' 'deny:refuse a host'
+             'remove:take a host off the list' 'port:local port the workspace may reach' 'log:what was allowed and refused'
+             'learn:turn the recorded hosts into a list' 'watch:decide on waiting connections')
+           _describe -t net 'net command' n ;;
+        5) case ${words[4]} in
+             mode) compadd off log ask enforce ;;
+             port) compadd remove; _message 'local port' ;;
+             allow|deny|remove) _message 'host, host:port or *.host' ;;
+           esac ;;
+        *) [[ ${words[4]} == (allow|deny|remove) ]] && _message 'host, host:port or *.host' ;;
       esac ;;
     tools|t)
       case $CURRENT in

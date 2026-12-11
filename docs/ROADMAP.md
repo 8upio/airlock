@@ -42,7 +42,7 @@ None of them combines per-client identity, an OS sandbox, encrypted per-client v
 
 ## 1.0: network
 
-- [ ] **Domain allowlist per client** (ora, sandbox-runtime). Loopback CONNECT proxy started by airlock outside the sandbox; Seatbelt allows outbound only to that proxy; `HTTPS_PROXY`/`HTTP_PROXY` set inside. Allowlist per client in `.airlock/network` plus defaults (GitHub, Anthropic, package registries). `airlock denials` also lists blocked hosts.
+- [x] **Domain allowlist per client** (ora, sandbox-runtime). Done, see step 4 in `docs/SECURITY-PLAN.md` (`airlock net`). Loopback CONNECT proxy started by airlock outside the sandbox; Seatbelt allows outbound only to that proxy; `HTTPS_PROXY`/`HTTP_PROXY` set inside. Allowlist per client in `.airlock/network` plus defaults (GitHub, Anthropic, package registries). `airlock denials` also lists blocked hosts.
 - [ ] **Restrict Mach services** (ora known gap). Narrow `mach-lookup` so the sandbox cannot reach the keychain of other clients or password-manager XPC services. Depends on the per-client keychain.
 - [ ] **Phantom credentials** (ai-jail), optional. Real API keys stay outside; the proxy swaps a placeholder for the real value only towards the bound host.
 

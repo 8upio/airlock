@@ -1,6 +1,6 @@
 # airlock security plan
 
-Status: step 1 is implemented (0.8.0); steps 2 to 5 are planned.
+Status: steps 1 and 2 are released (0.8.0, 0.9.0); steps 3 and 4 are implemented and not released yet; step 5 is planned.
 
 ## Threat model
 
@@ -24,8 +24,9 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 | F3 | Volume passwords appear in process arguments (`security add-generic-password -w <pw>`, `op item create password=<pw>`), visible to every local process, including sandboxed ones, via `ps`. | 2 |
 | F4 | All workspaces share `/tmp` and `$TMPDIR`. | 1 |
 | F5 | The profile is `(allow default)`: clipboard, AppleEvents, signals to other processes, all Mach services and all network access are open. | 2, 3 |
-| F6 | No network control at all. | 3 |
+| F6 | **Closed per client since step 4, once a network mode is set (`airlock net`).** No network control at all. | 3 |
 | F7 | **Reported since step 3 (`airlock scan`), not blocked.** A cloned repository can bring Claude hooks, MCP servers, `.envrc`, git hooks and install scripts that run without review. | 2, 3 |
+| F8 | **Found by test during step 4, fixed there.** Connecting to a Unix socket is a network operation, which the file rules do not cover: a workspace could reach every socket in your home (Docker, password-manager and gpg agents) and, with `ssh` isolated, still the ssh-agent of your login session under `/var/run`. | 1, 2 |
 
 ## Plan
 
@@ -74,32 +75,42 @@ Verified by `tests/scan.zsh` (50 checks, no sandbox needed) and `tests/integrati
 
 Not covered: files ignored by git below the top of a repo; `Makefile` targets called from hooks (the hook itself is reported); other package managers' install scripts (`setup.py`, `build.rs`, `Gemfile`); settings a workspace writes into its own home (`.airlock/home`, `.airlock/gitconfig`), which are the client's own space.
 
-### Step 4: network proxy (F6)
+### Step 4: network proxy (F6) (done, not released yet)
 
-**Component.** `airlock-proxy`, a small Go binary (CONNECT and plain HTTP, no TLS interception), built and attested in CI, started by airlock outside the sandbox, one instance per workspace session on `127.0.0.1:<random port>` with a per-session token.
+Off by default for now: a client gets it with `airlock net <client> mode log|ask|enforce`, or all clients with `AIRLOCK_NET` in the config. It becomes the default once it has run on real workspaces for a while, the same way step 5 is planned.
 
-**Sandbox side.** `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` set; Seatbelt denies all outbound network except the proxy port (and, per client, localhost for dev servers); the DNS service is denied so names cannot be used as a side channel; the SSH wrapper gets a `ProxyCommand` through the proxy, limited to allowlisted hosts on port 22.
+**Component.** `airlock-proxy` (`proxy/`, Go, standard library only): CONNECT and plain HTTP, no TLS interception. airlock starts one per workspace session, outside the sandbox, on a random port of `127.0.0.1`, and the proxy ends when the session's process is gone. It runs in `/` and opens the log only for the moment of writing, so it never blocks unmount. It prints port and session token on its standard output; the token is exported into the session's environment and appears in no argument list.
+
+**Sandbox side.** The profile denies name lookups (the mDNSResponder socket) and all outbound IP connections, then allows `localhost:<proxy port>` and the local ports the client lists. The order of these rules matters: with the path rule after the ip rules, the allow for the proxy port stopped working (found by trying). `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (both spellings), `NO_PROXY` for localhost and `NODE_USE_ENV_PROXY=1` are set. `ssh`, `scp`, `sftp` and `GIT_SSH_COMMAND` are wrappers that add a `ProxyCommand` through a copy of the proxy binary in `.airlock/bin` (read-only inside), so ssh does not resolve names itself.
 
 **Modes per client** (`airlock net <client> mode …`):
 
 | Mode | Unknown host | Use |
 |---|---|---|
+| `off` | no proxy, network open | default for now |
 | `log` | allowed, recorded | first days with a new client: collect what is really used |
-| `ask` | connection held, you decide: allow once / allow always / deny | building the allowlist |
+| `ask` | connection held, you decide: always / this session / deny | building the list |
 | `enforce` | denied, recorded | normal operation once the list is good |
 
-**Where you decide.** The decision must come from outside the sandbox, otherwise the agent approves itself, and it cannot appear inside the workspace terminal, where a Claude session or another full-screen program is running. Two front ends for the same pending queue:
+A mode that is missing where one is expected, or misspelled, is read as `enforce`. Broken lines in the list are ignored and can never widen it. `deny` lines win over every `allow`, including the defaults.
 
-- `airlock net <client> watch`: a terminal view (opened automatically as a second tab by `airlock open` in `ask` mode) listing pending and recent requests; `a` allow always, `o` once, `d` deny.
-- a macOS dialog with the same three buttons when no watch view is open.
+**Where you decide.** Outside the sandbox, never in the workspace terminal. The proxy holds the connection (30 s, then denied) and offers the question on a control socket in `~/.config/airlock/state/`. Two front ends: `airlock net <client> watch` (opened as a second window by `airlock open` in mode `ask`), and a macOS dialog when no watch view is polling. "Always" is stored by the proxy calling `airlock net <client> allow`, so the list has one writer. Connections to the same target share one question; an answer holds for the session.
 
-A held connection times out after 30 s as denied. Inside the workspace, `al net` only shows the list and what was blocked.
+**The control socket.** Whoever reaches it answers the questions. Two locks: the profile keeps workspaces away from Unix sockets under `/Users` (F8), and every request must carry a key from a file next to the socket that no sandbox can read.
 
-**Commands.** `airlock net <client> list | allow <host> | deny <host> | log | mode <log|ask|enforce>`; `airlock net <client> learn` turns the recorded hosts of `log` mode into a proposed allowlist to confirm line by line. Defaults for all clients (GitHub, Anthropic API, package registries) live in the global config and can be removed per client.
+**This Mac through the proxy.** The proxy runs outside the sandbox and would otherwise be a way to every local service. It checks the address a connection really goes to, after name resolution: link-local, multicast and unspecified addresses never; loopback and the addresses of this Mac's own interfaces only on a port listed with `airlock net <client> port`, the same ports the profile opens directly.
 
-**Storage.** `<client>/.airlock/network`, read-only inside the sandbox (step 1).
+**Commands.** `airlock net <client> [list] | mode | allow | deny | remove | port [remove] | log | learn | watch`. Defaults for all clients (GitHub, Claude, package registries) live in `share/network.defaults`, overridable in `~/.config/airlock/network.defaults`, removable per client with a `deny` line. Inside, `al net` shows the list and what was refused.
 
-**Limits, stated plainly.** A host allowlist does not stop data leaving through an allowed host (a gist on github.com, a prompt to the Anthropic API). Wildcards (`*.amazonaws.com`) widen that. Tools that ignore proxy variables stop working until they are configured.
+**Storage.** `<client>/.airlock/network` (the list) and `.airlock/net.log` (what passed and what was refused; host names are client data, so the log stays in the encrypted volume). Both read-only inside the sandbox. A list changed without airlock is shown and must be confirmed at the next start (step 1).
+
+**F8, fixed on the way.** `(deny network-outbound (subpath "/Users") (subpath "/Volumes"))`, with the client volume and the paths of shared tools allowed back, and the launchd ssh-agent socket denied while `ssh` is isolated.
+
+**Distribution.** The package carries the binary for arm64 and amd64, built in the release workflow with a pinned Go toolchain and fixed flags. `scripts/release` builds it again from the tagged source and refuses to sign unless the bytes are identical, so the release signature covers a binary that provably comes from the source. No Developer ID is needed: the package is fetched with curl (no quarantine flag) and the linker's ad-hoc signature is enough to run.
+
+Verified by `go test` in `proxy/` (list and modes, token, CONNECT and HTTP, ask queue, control socket key, local addresses, log file not followed through a link) and by `tests/integration.zsh` on a GitHub macOS runner (NETCOUNT checks for the parts that need the sandbox, plus 3 for Unix sockets).
+
+**Limits, stated plainly.** A host allowlist does not stop data leaving through an allowed host (a gist on github.com, a prompt to the Anthropic API). Wildcards (`*.amazonaws.com`) widen that. Tools that ignore proxy variables stop working until they are configured. Not covered: Unix sockets under `/tmp` and `/var` other than the ssh-agent (step 5, with F4); an upstream proxy of your own; the watch view and the dialog have not been used on a real Mac yet, only their queue is tested.
 
 ### Step 5: deny by default
 
@@ -116,10 +127,11 @@ A held connection times out after 30 s as denied. Inside the workspace, `al net`
 ## Decided
 
 - Threat model as above; the proxy's limits are accepted.
-- Proxy as a small signed Go binary, with `log`, `ask` and `enforce` modes.
+- Proxy as a small Go binary inside the signed package, with `log`, `ask` and `enforce` modes.
 - Clipboard switchable per client, isolated by default.
 
-## Open decisions
+## Decided during step 4 (say so if you want it differently)
 
-1. Signing of `airlock-proxy`: Developer ID and notarization (needs an Apple Developer account) or ad-hoc signature plus GitHub attestation.
-2. Localhost: may a workspace reach any local port by default (dev servers), or only ports it lists.
+1. Signing of `airlock-proxy`: no Developer ID. The binary is part of the SSH-signed package and is rebuilt and compared before signing. A Developer ID only becomes necessary if the binary is ever distributed on its own or through a browser download.
+2. Localhost: closed, except ports the client lists (`airlock net <client> port <n>`). Open localhost would let one client's code reach another client's dev database.
+3. Network control is opt-in per client until it has proven itself on real workspaces.
