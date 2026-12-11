@@ -766,8 +766,6 @@ scan_snapshot() {   # client -> copy of the approvals for `al scan` inside
 
 scan_collect() {   # client -> status lines (status, sha, key, kind, detail)
   local name=$1 src="${AIRLOCK_SELF:h:h}/share/scan.zsh"
-  [[ -r $src ]] || die "missing $src"
-  source "$src"
   kc_run $name /usr/bin/env AIRLOCK_ROOT=$(mount_of $name) /bin/zsh -fc "$(<$src)"$'\n''_al_scan_raw full' </dev/null \
     | _al_scan_status "$(scan_state $name)"
 }
@@ -777,6 +775,9 @@ cmd_scan() {   # client [approve [-y] [repo...]]
   local sub=${1:-list}; (( $# )) && shift
   [[ $sub == (list|approve) ]] || die "usage: airlock scan <client> [approve [-y] [repo...]]"
   do_mount $n
+  local src="${AIRLOCK_SELF:h:h}/share/scan.zsh"
+  [[ -r $src ]] || die "missing $src"
+  source "$src"      # here, not in scan_collect: that one runs in a subshell
   local root=$(mount_of $n) tab=$'\t' line sha key w
   local -a p
   local lines; lines=$(scan_collect $n) || die "the scan of '$n' failed"
