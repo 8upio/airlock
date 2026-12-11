@@ -162,6 +162,7 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   zsh $A net ci-a socket /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
   expect "nor a folder on the way to a listed socket"                      no "mkdir /private/tmp/airlock-ci-d || mkdir -p /private/tmp/airlock-ci-e/in && mv /private/tmp/airlock-ci-e /private/tmp/airlock-ci-d"
   expect "while files in those folders can still be created"               yes ": > /private/tmp/airlock-ci-x.sock && mktemp >/dev/null"
+  rm -f /private/tmp/airlock-ci-x.sock
   zsh $A net ci-a socket remove /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
   rm -rf /private/tmp/airlock-ci-d /private/tmp/airlock-ci-e
 else
@@ -353,9 +354,10 @@ else
   kill $sampler 2>/dev/null; wait $sampler 2>/dev/null
   tok=${${tok#*airlock:}%%@*}
   if [[ ! $tok =~ '^[0-9a-f]{32}$' ]]; then bad "the session token stays out of the process list (no token seen inside: '${tok[1,40]}')"
-  elif grep -qF -- $tok $samples; then bad "the session token stays out of the process list ($(grep -F -- $tok $samples | sort -u | head -3 | sed "s/$tok/TOKEN/g" | cut -c1-300 | tr '\n' '|'))"
+  elif print -r -- $tok >$samples.tok; grep -qF -f $samples.tok $samples; then   # the token from a file: as an argument, this grep itself would be in the list
+    bad "the session token stays out of the process list ($(grep -F -f $samples.tok $samples | sort -u | head -3 | cut -c1-200 | tr -d '0-9a-f' | tr '\n' '|'))"
   else ok "the session token stays out of the process list"; fi
-  rm -f $samples
+  rm -f $samples $samples.tok
 
   # `open <url>` asks a program outside the sandbox to fetch it: the browser is
   # not behind the proxy. Only judged if a browser on this machine fetches at all.
