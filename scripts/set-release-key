@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Put the public release key into share/release-key.pub and get.sh.
+#   scripts/set-release-key                       read it from 1Password
+#   scripts/set-release-key "ssh-ed25519 AAAA…"   or pass it
+emulate -L zsh; setopt err_exit pipe_fail
+cd ${0:A:h:h}
+ref=${AIRLOCK_RELEASE_KEY_REF:-"op://airlock-development/airlock-signing-key/public key"}
+key=${1:-$(op read "$ref")}
+key=${${(z)key}[1,2]}                      # type + base64, drop any comment
+[[ $key == (ssh-ed25519|sk-ssh-ed25519@openssh.com|ecdsa-sha2-nistp256)\ AAAA* ]] || { print -u2 "not a public SSH key: $key"; exit 1 }
+{ grep '^#' share/release-key.pub | grep -v 'While this file'; print -r -- $key } >share/release-key.pub.new
+mv share/release-key.pub.new share/release-key.pub
+sed -i '' "s|^RELEASE_KEY=.*|RELEASE_KEY=\"$key\"|" get.sh
+grep -q "^RELEASE_KEY=\"$key\"" get.sh || { print -u2 "could not write the key into get.sh"; exit 1 }
+print "release key set:"; ssh-keygen -lf share/release-key.pub
+print "now: git commit -am 'release key' && git push"

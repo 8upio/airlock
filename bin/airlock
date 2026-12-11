@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.8.0
+AIRLOCK_VERSION=0.8.1
 
 # ---------- config ----------------------------------------------------------
 
@@ -883,6 +883,24 @@ cmd_doctor() {
   (( ok ))
 }
 
+# ---------- release signature ------------------------------------------------
+#
+# Releases are signed with an SSH key that never leaves the maintainer's
+# machine (scripts/release). The public half ships in share/release-key.pub.
+
+release_key() { grep -m1 '^ssh-' "${AIRLOCK_SELF:h:h}/share/release-key.pub" 2>/dev/null || true }
+
+verify_release() {   # file sig [key] -> 0 if sig is a valid release signature of file
+  local key=${3:-$(release_key)} allowed
+  [[ -n $key ]] || return 2
+  allowed=$(mktemp "${TMPDIR:-/tmp}/airlock-signers.XXXXXX")
+  print -r -- "release@airlock namespaces=\"airlock-release\" $key" >$allowed
+  ssh-keygen -Y verify -f $allowed -I release@airlock -n airlock-release -s "$2" <"$1" &>/dev/null
+  local rc=$?
+  rm -f $allowed
+  return $rc
+}
+
 # ---------- update ----------------------------------------------------------
 
 AIRLOCK_REPO=${AIRLOCK_REPO:-8upio/airlock}
@@ -935,9 +953,36 @@ cmd_update() {
     info "updating $AIRLOCK_VERSION -> ${v#v}"
     want=$v
   fi
-  curl -fsSL "https://github.com/$AIRLOCK_REPO/releases/download/$want/get.sh" \
-    | AIRLOCK_VERSION=$want AIRLOCK_REPO=$AIRLOCK_REPO zsh
-  print -r -- "$want" >"$AIRLOCK_CACHE/latest" 2>/dev/null || true
+  # Download, verify with the key this installed version carries, then install.
+  # Nothing downloaded is executed before it is verified.
+  local base="https://github.com/$AIRLOCK_REPO/releases/download/$want"
+  local tmp=$(mktemp -d "${TMPDIR:-/tmp}/airlock-update.XXXXXX") prefix=${AIRLOCK_SELF:h:h:h} rc=0
+  (
+    curl -fsSL "$base/airlock.tar.gz" -o $tmp/airlock.tar.gz || die "download failed ($base)"
+    if [[ -n $(release_key) ]]; then
+      curl -fsSL "$base/airlock.tar.gz.sig" -o $tmp/airlock.tar.gz.sig 2>/dev/null \
+        || die "$want has no release signature (yet). Not installed."
+      verify_release $tmp/airlock.tar.gz $tmp/airlock.tar.gz.sig \
+        || die "the signature of $want does not match the airlock release key. Not installed."
+      info "signature verified"
+    else
+      warn "this version has no release key, installing on the checksum alone"
+      curl -fsSL "$base/airlock.tar.gz.sha256" -o $tmp/airlock.tar.gz.sha256 || die "no checksum for $want"
+      ( cd $tmp && shasum -a 256 -c airlock.tar.gz.sha256 >/dev/null ) || die "checksum mismatch, not installed"
+    fi
+    mkdir -p $tmp/x && tar -xzf $tmp/airlock.tar.gz -C $tmp/x
+    local -a src=($tmp/x/airlock-*(N/))
+    (( ${#src} == 1 )) && [[ -x ${src[1]}/bin/airlock ]] || die "unexpected archive layout"
+    local version=$(<${src[1]}/VERSION)
+    [[ $version == $want ]] || die "archive says $version, expected $want"
+    [[ -d $prefix/$version ]] && mv "$prefix/$version" "$prefix/$version.old.$$"
+    mv ${src[1]} "$prefix/$version"
+    ln -sfn "$prefix/$version" "$prefix/current"
+    info "installed $version"
+  ) || rc=$?
+  rm -rf $tmp "$prefix"/*.old.$$(N)
+  (( rc == 0 )) || return $rc
+  mkdir -p "$AIRLOCK_CACHE" && print -r -- "$want" >"$AIRLOCK_CACHE/latest"
   info "open shells keep the old version until you reopen them"
 }
 
@@ -1121,7 +1166,7 @@ usage() { sed -n '2,22p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 main() {
   local sub=${1:-help}; (( $# )) && shift
   case $sub in
-    profile|help|-h|--help|version|--version) ;;
+    profile|verify|help|-h|--help|version|--version) ;;
     *) require_macos ;;
   esac
   load_registry
@@ -1140,6 +1185,9 @@ main() {
     time)         cmd_time "$@" ;;
     autolock)     cmd_autolock "$@" ;;
     update)       cmd_update "$@" ;;
+    verify)       (( $# == 2 )) || die "usage: airlock verify <airlock.tar.gz> <airlock.tar.gz.sig>"
+                  [[ -n $(release_key) ]] || die "this version carries no release key"
+                  verify_release "$1" "$2" && info "valid airlock release signature" || die "NOT a valid airlock release signature" ;;
     profile)      cmd_profile "$@" ;;
     doctor)       cmd_doctor ;;
     version|--version) print airlock $AIRLOCK_VERSION ;;

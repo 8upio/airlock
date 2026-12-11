@@ -20,6 +20,9 @@ want=${AIRLOCK_VERSION:-latest}
 prefix=${AIRLOCK_PREFIX:-$HOME/.local/share/airlock}
 bindir=${AIRLOCK_BIN_DIR:-$HOME/.local/bin}
 
+# Public half of the release signing key (set by scripts/set-release-key).
+RELEASE_KEY=""
+
 say()  { print -r -- "airlock: $*" }
 die()  { print -ru2 -- "airlock: $*"; exit 1 }
 
@@ -46,6 +49,21 @@ fi
 
 # ---- verify ----
 ( cd "$tmp" && shasum -a 256 -c airlock.tar.gz.sha256 >/dev/null ) || die "checksum mismatch, aborting"
+
+# ---- signature: signed with the airlock release key?
+if [[ -n $RELEASE_KEY ]]; then
+  if curl -fsSL "$base/airlock.tar.gz.sig" -o "$tmp/airlock.tar.gz.sig" 2>/dev/null; then
+    print -r -- "release@airlock namespaces=\"airlock-release\" $RELEASE_KEY" >"$tmp/signers"
+    ssh-keygen -Y verify -f "$tmp/signers" -I release@airlock -n airlock-release \
+      -s "$tmp/airlock.tar.gz.sig" <"$tmp/airlock.tar.gz" &>/dev/null \
+      || die "the signature does not match the airlock release key. Not installed."
+    say "signature verified"
+  elif [[ ${AIRLOCK_ALLOW_UNSIGNED:-0} == 1 ]]; then
+    say "no release signature, continuing because AIRLOCK_ALLOW_UNSIGNED=1"
+  else
+    die "this release has no signature (yet). Not installed. Older releases: AIRLOCK_ALLOW_UNSIGNED=1"
+  fi
+fi
 
 # ---- provenance: built by the release workflow of this repo? (needs gh, signed in)
 if command -v gh >/dev/null && gh auth status &>/dev/null; then

@@ -61,11 +61,18 @@ Installs the latest release to `~/.local/share/airlock/<version>`, links `~/.loc
 
 From a checkout instead (for hacking on airlock): `git clone git@github.com:8upio/airlock.git && airlock/install.sh`.
 
+## Signed releases
+
+Every release package is signed with an SSH key (Ed25519) that only the maintainer holds; its public half ships in `share/release-key.pub` and in `get.sh`. `get.sh` and `airlock update` verify the signature with macOS's own `ssh-keygen` and install nothing that fails. `airlock update` never executes downloaded code before that check. Check a package by hand: `airlock verify airlock.tar.gz airlock.tar.gz.sig`. Releases also carry a GitHub build attestation.
+
+The first `curl | zsh` necessarily trusts GitHub to serve the real `get.sh`; from then on updates only trust the key already on your Mac.
+
 ## Releasing
 
-Bump `AIRLOCK_VERSION` in `bin/airlock`, commit, then `git tag v<version> && git push --tags`. The `release` workflow checks syntax, runs a smoke test, packages `airlock.tar.gz` plus checksum and `get.sh`, and publishes the GitHub release. Pull requests run the same checks without publishing.
+1. Bump `AIRLOCK_VERSION` in `bin/airlock`, commit, push `main`.
+2. `scripts/release`: tags the commit, waits for CI to build the package (published as a pre-release), checks that every file in it is identical to the tagged commit, signs it through the 1Password SSH agent (Touch ID), uploads `airlock.tar.gz.sig` and marks the release as latest. Until that last step no installer picks the release up.
 
-Raycast: add `~/src/airlock/raycast` as a script directory (Raycast → Settings → Extensions → Script Commands). You get "Airlock Open", "Airlock New", "Airlock Close All" and "Airlock List".
+The private key never reaches GitHub. One-time setup: `scripts/set-release-key` writes the public key (from 1Password item `airlock-signing-key`) into the repo. Pull requests and pushes run the tests without publishing.
 
 ## Config
 

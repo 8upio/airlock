@@ -51,6 +51,8 @@ jobs:
           d=dist/airlock-$v
           mkdir -p "$d"
           cp -R bin share raycast README.md LICENSE NOTICE config.example install.sh "$d/"
+          key=$(grep -m1 '^ssh-' share/release-key.pub || true)
+          grep -q "^RELEASE_KEY=\"$key\"" get.sh || { echo "get.sh and share/release-key.pub disagree"; exit 1; }
           echo "v$v" > "$d/VERSION"
           chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh
           tar -C dist -czf dist/airlock.tar.gz "airlock-$v"
@@ -82,4 +84,6 @@ jobs:
             dist/airlock.tar.gz dist/airlock.tar.gz.sha256 \
             "dist/airlock-$v.tar.gz" "dist/airlock-$v.tar.gz.sha256" \
             dist/get.sh \
-            --title "airlock v$v" --generate-notes
+            --title "airlock v$v" --generate-notes --prerelease
+          # Published as a pre-release: installers only see it once the maintainer
+          # has signed it with scripts/release, which also marks it as latest.

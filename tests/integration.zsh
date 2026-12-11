@@ -122,6 +122,17 @@ zsh $A tools ci-a >/dev/null 2>&1 && ok "airlock tools" || bad "airlock tools"
 zsh $A share ci-a clipboard >/dev/null 2>&1 && zsh $A profile ci-a | grep -q pasteboard && bad "share clipboard removes the deny" || ok "share clipboard removes the deny"
 zsh $A isolate ci-a clipboard >/dev/null 2>&1
 
+print "== release signature"
+sg=$(mktemp -d); cp -R ${A:h:h} $sg/repo
+ssh-keygen -q -t ed25519 -N '' -f $sg/k && cut -d' ' -f1,2 $sg/k.pub >>$sg/repo/share/release-key.pub
+print payload >$sg/a.tar.gz; ssh-keygen -q -Y sign -f $sg/k -n airlock-release $sg/a.tar.gz 2>/dev/null
+zsh $sg/repo/bin/airlock verify $sg/a.tar.gz $sg/a.tar.gz.sig >/dev/null 2>&1 && ok "a release signed with the release key verifies" || bad "a release signed with the release key verifies"
+print tampered >>$sg/a.tar.gz
+zsh $sg/repo/bin/airlock verify $sg/a.tar.gz $sg/a.tar.gz.sig >/dev/null 2>&1 && bad "a tampered release is rejected" || ok "a tampered release is rejected"
+ssh-keygen -q -t ed25519 -N '' -f $sg/other; print payload >$sg/b.tar.gz; ssh-keygen -q -Y sign -f $sg/other -n airlock-release $sg/b.tar.gz 2>/dev/null
+zsh $sg/repo/bin/airlock verify $sg/b.tar.gz $sg/b.tar.gz.sig >/dev/null 2>&1 && bad "a release signed with another key is rejected" || ok "a release signed with another key is rejected"
+rm -rf $sg
+
 print "== recovery file"
 rec=$(mktemp -u).enc
 if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret export $rec >/dev/null 2>&1 && [[ -s $rec ]]; then

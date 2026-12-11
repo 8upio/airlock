@@ -1,0 +1,65 @@
+#!/bin/zsh
+# Cut a release: tag, let CI build it, check that the package is exactly this
+# commit, sign it with the release key (1Password SSH agent, Touch ID), upload
+# the signature.
+#   scripts/release            release the version in bin/airlock
+#   scripts/release --sign-only v0.8.1   sign an existing release
+emulate -L zsh; setopt err_exit pipe_fail
+cd ${0:A:h:h}
+repo=${AIRLOCK_REPO:-8upio/airlock}
+say() { print -r -- "release: $*" }
+die() { print -ru2 -- "release: $*"; exit 1 }
+
+command -v gh >/dev/null || die "needs the GitHub CLI (gh)"
+key=$(grep -m1 '^ssh-' share/release-key.pub) || die "no release key yet: run scripts/set-release-key"
+grep -q "^RELEASE_KEY=\"$key\"" get.sh || die "get.sh and share/release-key.pub disagree: run scripts/set-release-key"
+
+sign_only=
+[[ ${1:-} == --sign-only ]] && { sign_only=1; shift }
+version=$(sed -n 's/^AIRLOCK_VERSION=//p' bin/airlock)
+tag=${1:-v$version}
+
+if [[ -z $sign_only ]]; then
+  [[ -z $(git status --porcelain) ]] || die "uncommitted changes"
+  [[ $(git rev-parse --abbrev-ref HEAD) == main ]] || die "not on main"
+  git fetch -q origin
+  [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || die "main is not pushed (or behind)"
+  [[ $tag == v$version ]] || die "tag $tag does not match AIRLOCK_VERSION=$version"
+  git rev-parse -q --verify refs/tags/$tag >/dev/null && die "tag $tag exists already"
+  say "tagging $tag"
+  git tag $tag && git push -q origin $tag
+fi
+
+say "waiting for CI to publish $tag"
+tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+for i in {1..90}; do
+  gh release download $tag -R $repo -p airlock.tar.gz -D $tmp 2>/dev/null && break
+  sleep 10
+done
+[[ -s $tmp/airlock.tar.gz ]] || die "no airlock.tar.gz in release $tag after 15 minutes"
+
+say "comparing the package with this repository at $tag"
+mkdir $tmp/pkg $tmp/src
+tar -xzf $tmp/airlock.tar.gz -C $tmp/pkg
+git archive $tag | tar -x -C $tmp/src
+pkg=($tmp/pkg/airlock-*(N/)); (( ${#pkg} == 1 )) || die "unexpected archive layout"
+[[ $(<$pkg/VERSION) == $tag ]] || die "VERSION in the package is $(<$pkg/VERSION), not $tag"
+( cd $pkg && find . -type f ! -name VERSION | sort ) >$tmp/files
+while read -r f; do
+  [[ -f $tmp/src/$f ]] || die "package contains a file that is not in the repository: $f"
+  cmp -s $pkg/$f $tmp/src/$f || die "package differs from the repository: $f"
+done <$tmp/files
+say "$(wc -l <$tmp/files | tr -d ' ') files identical"
+
+say "signing (confirm in 1Password)"
+agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+[[ -S $agent ]] && export SSH_AUTH_SOCK=$agent
+print -r -- $key >$tmp/key.pub
+ssh-keygen -Y sign -f $tmp/key.pub -n airlock-release $tmp/airlock.tar.gz >/dev/null 2>$tmp/err \
+  || die "signing failed: $(<$tmp/err). Is the 1Password SSH agent on and the key in it?"
+print -r -- "release@airlock namespaces=\"airlock-release\" $key" >$tmp/signers
+ssh-keygen -Y verify -f $tmp/signers -I release@airlock -n airlock-release -s $tmp/airlock.tar.gz.sig <$tmp/airlock.tar.gz >/dev/null \
+  || die "the fresh signature does not verify"
+gh release upload $tag $tmp/airlock.tar.gz.sig -R $repo --clobber
+gh release edit $tag -R $repo --prerelease=false --latest >/dev/null
+say "$tag is signed. Installers and airlock update accept it now."

@@ -1,0 +1,3 @@
+# airlock release signing key (public). One line: ssh-ed25519 AAAA...
+# Set by scripts/set-release-key. While this file has no key, releases are not
+# signature-checked.
