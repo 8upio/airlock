@@ -39,7 +39,8 @@ cleanup() {
   rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N)
   rm -rf -- "$HOME/airlock-ci-outside"
   kill ${usock_pid:-} ${tsock_pid:-} 2>/dev/null
-  rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock /private/tmp/airlock-ci-link.sock /private/tmp/airlock-ci-x.sock "$HOME/airlock-ci-secret.txt" "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
+  rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock /private/tmp/airlock-ci-link.sock /private/tmp/airlock-ci-x.sock "$HOME/airlock-ci-secret.txt"
+  rm -rf -- /private/tmp/airlock-ci-d /private/tmp/airlock-ci-e "$HOME/.ssh/airlock-ci-key" "$HOME/airlock-ci-written.txt"
   return 0
 }
 trap cleanup EXIT
@@ -157,6 +158,11 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   expect "a workspace cannot create a listed socket name itself"           no "ln $tsock $lsock || { ln $tsock /private/tmp/airlock-ci-x.sock && mv /private/tmp/airlock-ci-x.sock $lsock; } || : > $lsock"
   zsh $A net ci-a socket remove /tmp/airlock-ci-link.sock >/dev/null 2>&1
   rm -f $lsock /private/tmp/airlock-ci-x.sock
+  # the same for a folder on the way to a listed socket
+  zsh $A net ci-a socket /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
+  expect "nor a folder on the way to a listed socket"                      no "mkdir /private/tmp/airlock-ci-d || mkdir -p /private/tmp/airlock-ci-e/in && mv /private/tmp/airlock-ci-e /private/tmp/airlock-ci-d"
+  zsh $A net ci-a socket remove /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
+  rm -rf /private/tmp/airlock-ci-d /private/tmp/airlock-ci-e
 else
   xfail "F8: Unix sockets not checked, the test sockets did not answer outside either"
 fi

@@ -718,13 +718,16 @@ gen_profile() {
   # turn "this socket" into "whatever the link points to". Seatbelt compares
   # the real path, so a link in place of a listed socket simply does not match.
   local -a named=()      # single sockets allowed by name, outside the volume
+  local -a above=()      # their folders below the shared temp directories
   for p in ${(f)"$(net_sockets $name)"}; do
     named+=("(literal $(sb_quote $(sb_real $p)))")
     print -r -- "  $named[-1]   ; airlock net $name socket $p"
+    above+=(${(f)"$(sb_above $(sb_real $p))"})
   done
   if [[ $(tool_mode ssh) != isolated && -n ${SSH_AUTH_SOCK:-} && $SSH_AUTH_SOCK == /* ]]; then
     named+=("(literal $(sb_quote $(sb_real $SSH_AUTH_SOCK)))")
     print -r -- "  $named[-1]   ; ssh is shared: your ssh-agent"
+    above+=(${(f)"$(sb_above $(sb_real $SSH_AUTH_SOCK))"})
   fi
   if [[ $(tool_mode chrome) != isolated ]]; then
     print -r -- "  ; chrome is shared: the bridge of Claude in Chrome, and nothing else in the temp directories"
@@ -742,6 +745,9 @@ gen_profile() {
     # These names lie where a workspace can write. It must not be able to put
     # something of its own choice there: a hard link to another socket, moved
     # or created under an allowed name.
+    # The same holds for the folders on the way to it
+    # (move /tmp/db away, build a new /tmp/db with a link called like the socket).
+    for p in ${(u)above}; do named+=("(literal $(sb_quote $p))"); done
     print -r -- ";; ... and the workspace cannot create, replace or remove those names itself"
     print -r -- "(deny file-write* ${(j: :)named})"
   fi
@@ -794,6 +800,16 @@ sb_real() {   # path -> the same with macOS's /tmp, /var and /etc written out, w
     /tmp|/tmp/*|/var|/var/*|/etc|/etc/*) print -r -- /private$1 ;;
     *) print -r -- $1 ;;
   esac
+}
+
+sb_above() {   # real path -> its folders below the temp directories every workspace can write, one per line
+  local d=${1:h} top
+  for top in /private/tmp $(sb_real ${${TMPDIR:-/private/tmp}%/}); do
+    [[ $d == $top/* ]] || continue
+    while [[ $d != $top ]]; do print -r -- $d; d=${d:h}; done
+    return 0
+  done
+  return 0
 }
 
 sb_regex() {   # path -> escaped for a Seatbelt regex literal inside #"..."
