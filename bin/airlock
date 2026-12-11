@@ -24,7 +24,7 @@ emulate -L zsh
 setopt err_exit pipe_fail no_unset
 
 AIRLOCK_SELF=${0:A}
-AIRLOCK_VERSION=0.8.1
+AIRLOCK_VERSION=0.9.0
 
 # ---------- config ----------------------------------------------------------
 
@@ -269,6 +269,7 @@ do_mount() {
 do_unmount() {
   local name=$1 force=${2:-}
   is_mounted $name || return 0
+  kc_lock $name
   # Spotlight or a process that is just exiting can keep a volume busy for a moment
   local try busy=
   for try in 1 2 3 4 5; do
@@ -278,6 +279,7 @@ do_unmount() {
     busy=1
   done
   if [[ -n $busy ]]; then
+    kc_unlock $name || true     # shells that are still open keep working
     local who=$(lsof 2>/dev/null | grep -F -- "$(mount_of $name)" | awk '{print $1" (pid "$2")"}' | sort -u | head -5 | tr '\n' ' ')
     die "unmount failed for $name. Still using it: ${who:-unknown}. Close those, or: airlock close -f $name"
   fi
@@ -535,6 +537,68 @@ ensure_key() {
   info "created SSH key for $name"
 }
 
+# ---------- client keychain (F2) --------------------------------------------
+#
+# With `keychain` isolated a workspace has its own keychain inside the volume
+# and cannot open your login keychain, where airlock keeps the volume passwords.
+# Facts from tests/spike-keychain.zsh (macOS 26.7):
+#   - the Security framework finds keychains through $HOME: the default keychain
+#     is whatever $HOME/Library/Preferences/com.apple.security.plist names
+#   - a keychain called login.keychain-db would need no plist, but unlocking it
+#     always reports errSecAuthFailed (login keychain special case), so ours
+#     has its own name
+#   - a locked keychain makes tools wait for a dialog: unlock before every start
+#   - securityd keeps a keychain unlocked across unmount: lock it on close
+
+client_kc() { print -r -- "$(mount_of $1)/.airlock/home/Library/Keychains/airlock.keychain-db" }
+
+kc_unlock() {   # client -> 0 if unlocked. The password goes through stdin, never argv.
+  local a=$(mount_of $1)/.airlock
+  local kc=$(client_kc $1) pw
+  [[ -f $kc && ! -L $kc && -s $a/keychain.pw ]] || return 1
+  pw=$(<$a/keychain.pw)
+  [[ $pw =~ '^[A-Za-z0-9]+$' && $kc != *[\"\\]* ]] || return 1
+  print -r -- "unlock-keychain -p \"$pw\" \"$kc\"" | HOME=$a/home security -i >/dev/null 2>&1
+}
+
+kc_lock() {   # client
+  local kc=$(client_kc $1)
+  [[ -f $kc && ! -L $kc ]] || return 0
+  HOME=${kc:h:h:h} security lock-keychain "$kc" >/dev/null 2>&1 || true
+}
+
+ensure_keychain() {   # client (needs load_ws)
+  [[ $(tool_mode keychain) == isolated ]] || return 0
+  local name=$1 a=$(mount_of $1)/.airlock
+  local h=$a/home kc=$(client_kc $1) pwf=$a/keychain.pw d pw
+  local pl=$h/Library/Preferences/com.apple.security.plist
+  [[ $kc != *[\"\\]* ]] || die "the path of the workspace must not contain quotes or backslashes"
+  # the workspace can write its own home: accept only real directories and files here
+  for d in $h/Library $h/Library/Keychains $h/Library/Preferences; do
+    [[ -L $d ]] && die "$d is a symlink, expected a directory (keychain is isolated for $name)"
+    mkdir -p "$d"
+  done
+  [[ -L $kc || -L $pl || -L $pwf ]] && die "keychain files of $name must not be symlinks ($kc, $pl, $pwf)"
+  if [[ ! -e $kc ]]; then
+    ( umask 077; openssl rand -hex 24 >"$pwf" )
+    pw=$(<$pwf)
+    print -r -- "create-keychain -p \"$pw\" \"$kc\"" | HOME=$h security -i >/dev/null 2>&1 || true
+    [[ -f $kc ]] || die "could not create the keychain for $name ($kc)"
+    HOME=$h security set-keychain-settings "$kc" >/dev/null 2>&1 || true   # no auto-lock: airlock locks on close
+    info "created a keychain for $name. Tools that keep their login in the keychain (Claude Code, gh) need one login in this workspace."
+    info "to use your login keychain here instead: airlock share $name keychain"
+  fi
+  # default keychain and search list of this $HOME only (paths are relative to ~)
+  local entry='<dict><key>DbName</key><string>~/Library/Keychains/airlock.keychain</string><key>GUID</key><string>{87191ca3-0fc9-11d4-849a-000502b52122}</string><key>SubserviceType</key><integer>6</integer></dict>'
+  print -r -- '<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>DLDBSearchList</key><array>'$entry'</array>
+<key>DefaultKeychain</key><array>'$entry'</array>
+</dict></plist>' >"$pl"
+  kc_unlock $name || warn "could not unlock the keychain of $name ($kc). Tools that use the keychain will wait for a password dialog. If $pwf is lost, move the keychain file away and log in again."
+}
+
 # ---------- sandbox ---------------------------------------------------------
 
 sb_quote() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; print -r -- "\"$s\"" }
@@ -598,6 +662,9 @@ gen_profile() {
   for p in zsh_history gitconfig ssh/known_hosts; do print -r -- "  (regex #\"^$(sb_regex $a/$p)\")"; done
   print -r -- ")"
 
+  print -r -- ";; the password of the client keychain: airlock unlocks it outside, before the start"
+  print -r -- "(deny file-read-data (literal $(sb_quote $a/keychain.pw)))"
+
   print -r -- ";; no signals to, and no details about, processes outside this sandbox"
   print -r -- "(deny signal)"
   print -r -- "(allow signal (target same-sandbox))"
@@ -659,6 +726,7 @@ sandbox_exec() {   # name cmd...
   update_check_bg
   control_check $name
   ensure_layout $name
+  ensure_keychain $name
   local profile=$(mktemp "${TMPDIR:-/tmp}/airlock-$name.XXXXXX")
   gen_profile $name >"$profile"
 
@@ -831,6 +899,8 @@ set_mode() {   # client mode tool...
     else WS_MODE[$t]=$mode; fi
     [[ $mode == shared* && ${TOOL_KIND[$t]} == token ]] && \
       warn "$t holds credentials; '$n' now uses your own $t login and config"
+    [[ $mode == shared* && $t == keychain ]] && \
+      warn "keychain: code in '$n' can now read everything your login keychain gives out without asking, including the volume passwords of all airlock clients"
     [[ $mode == shared* && ${TOOL_KIND[$t]} == browser ]] && \
       warn "$t: code in '$n' (Claude in Chrome) can now drive your real browser, with every site you are logged in to"
     info "$t -> $(tool_mode $t) in $n"

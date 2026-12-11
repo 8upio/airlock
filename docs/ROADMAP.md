@@ -27,7 +27,7 @@ None of them combines per-client identity, an OS sandbox, encrypted per-client v
 
 ## 0.8: identity
 
-- [ ] **Own keychain per client** (oUI). The biggest remaining gap: Claude Code and `gh` store logins in the shared login keychain. Plan: a `login.keychain-db` inside the client volume under the client `$HOME` (`Library/Keychains`), password generated and stored in the real login keychain (or 1Password), unlocked by airlock before the shell starts. First a spike: confirm that the Security framework resolves the default keychain through `$HOME` (oUI's approach suggests it does), then make `keychain` a tool mode (`isolated` by default).
+- [x] **Own keychain per client** (oUI). Done in 0.9.0, see step 2 in `docs/SECURITY-PLAN.md`: `airlock.keychain-db` inside the client volume, default keychain through the plist of the client `$HOME`, unlocked before every start, locked on close; tool `keychain`, isolated by default.
 - [ ] **Browser profile per client** (tentaqles). `BROWSER` in the sandbox points to a small launcher that opens links in the client's Chrome profile (`--profile-directory`). Makes `gh auth login`, `aws sso login` and `claude login` land in the right browser session.
 - [ ] **Tool mode `off`** (tentaqles PATH scoping). Tools a client does not use are replaced by a shim that prints "not used in this workspace" instead of running with the wrong account.
 - [ ] **Interactive `airlock new`** (tentaqles `reach`). Asks git name/email, git host, clouds, CLIs, language; shows what it will create and writes only after `yes`. Sets tool modes accordingly.

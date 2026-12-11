@@ -29,6 +29,7 @@ airlock close --all       # unmount everything at the end of the day
 | Claude Code | own login, settings, MCP, history | `CLAUDE_CONFIG_DIR=<client>/.airlock/claude` |
 | Git | own identity | `GIT_CONFIG_GLOBAL=<client>/.airlock/gitconfig` (includes your `~/.gitconfig`) |
 | SSH | own key, config, known_hosts; no agent | `<client>/.airlock/ssh/`, `ssh`/`scp`/`sftp` shims and `GIT_SSH_COMMAND` use `-F` on it; `~/.ssh` and `SSH_AUTH_SOCK` are not visible |
+| Keychain | own keychain per client, your login keychain is out of reach | `<client>/.airlock/home/Library/Keychains/airlock.keychain-db`, unlocked by airlock before the start, locked on close |
 | Secrets | env vars per client | `<client>/.airlock/secrets.env`, `op://` references resolved by `op run` **outside** the sandbox |
 | Tool configs | everything tools write to `~` (gh, aws, ngrok, docker, kube, npm, caches) | own `$HOME=<client>/.airlock/home`; your toolchains and dotfiles are mirrored in as read-only symlinks |
 | History | shell history | `<client>/.airlock/zsh_history` |
@@ -43,6 +44,7 @@ Layout of a client volume:
     secrets.env     KEY=value or KEY=op://Vault/Item/field
     gitconfig       [user] for this client
     ssh/            id_ed25519, config, known_hosts (airlock key <client>)
+    keychain.pw     password of the client's keychain (not readable inside)
     allow-read      extra read-only paths, one per line
     claude/         CLAUDE_CONFIG_DIR
     zsh/            ZDOTDIR, sources your normal rc files
@@ -204,7 +206,7 @@ airlock tools acme aws default     # back to the default
 - Per workspace state: `<client>/.airlock/tools`.
 - Switching never deletes client data: an isolated config that gets replaced by a shared one is parked as `<path>.airlock-isolated` and comes back when you isolate again.
 - Changes apply on the next `airlock open` / `airlock shell`.
-- Special tools: `claude` isolated sets `CLAUDE_CONFIG_DIR` to the workspace; `ssh` isolated means per-client key, no agent; `claude-bin` shared lets Claude update itself (share `localbin` too, the updater rewrites `~/.local/bin/claude`); `zsh` isolated means the shell reads rc files from the client `$HOME` only.
+- Special tools: `keychain` isolated gives the workspace its own keychain and keeps your login keychain out of reach; `claude` isolated sets `CLAUDE_CONFIG_DIR` to the workspace; `ssh` isolated means per-client key, no agent; `claude-bin` shared lets Claude update itself (share `localbin` too, the updater rewrites `~/.local/bin/claude`); `zsh` isolated means the shell reads rc files from the client `$HOME` only.
 
 ## What a workspace cannot do
 
@@ -214,8 +216,9 @@ Tested on macOS in CI (`tests/integration.zsh`); the full plan and the known gap
 - change its own airlock settings (`.airlock/tools`, `allow-read`, `secrets.env`): they are read-only inside, and if they changed outside airlock asks before the next start
 - signal processes outside the sandbox, send AppleEvents to other apps
 - read the clipboard, unless you run `airlock share <client> clipboard`
+- open your login keychain: each workspace has its own keychain inside its volume (see [Keychain per client](#keychain-per-client))
 
-Known gaps until the next steps land: the login keychain is still reachable (a workspace can read airlock's volume passwords from it), and there is no network restriction yet.
+Known gap until the next steps land: there is no network restriction yet.
 
 ## Claude in Chrome
 
@@ -229,18 +232,24 @@ This mirrors only the native-messaging registration, the extension's folder and 
 
 ## Per-client logins
 
-Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Two exceptions store tokens in the shared macOS keychain by default and need a flag:
+Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Tools that store their token in the macOS keychain (Claude Code, `gh`) write to the client's own keychain, see below. One exception: Docker Desktop's `credsStore: desktop` in `~/.docker/config.json` goes through Docker Desktop outside the sandbox; remove that line in the client's config to keep `docker login` per client.
 
-- `gh auth login --insecure-storage` (token goes to `~/.config/gh/hosts.yml` in the client volume, which is encrypted)
-- Docker Desktop's `credsStore: desktop` in `~/.docker/config.json`: remove that line in the client's config to keep `docker login` per client
+### Keychain per client
+
+Every workspace has its own keychain, `.airlock/home/Library/Keychains/airlock.keychain-db`, inside the encrypted volume. It is the default keychain for everything started in the workspace, so Claude Code, `gh` and other tools keep their logins there. Your login keychain, where airlock keeps the volume passwords of all clients, cannot be opened from inside.
+
+- airlock creates the keychain on the first start, unlocks it before every start and locks it on `airlock close`. Its random password is in `.airlock/keychain.pw`, which the workspace cannot read.
+- After updating from a version before 0.9, a workspace no longer sees logins stored in your login keychain: log in once per workspace (`claude` → `/login`, `gh auth login`).
+- `airlock share <client> keychain` passes your login keychain through as before. Code in that workspace can then read whatever the keychain gives out without asking, including the volume passwords of all clients. The client's own keychain is kept and comes back with `airlock isolate <client> keychain`.
+- If `keychain.pw` is lost, the keychain cannot be unlocked: move `airlock.keychain-db` away and log in again.
 
 Toolchains in your real home (nvm, fnm, rustup, oh-my-zsh, ...) are read-only inside airlock. Install new versions outside, use them inside. Cargo's registry cache lives per client.
 
 ## Limits (v0.1)
 
 - **No network isolation.** Code in the sandbox can still send whatever it can read in the client volume anywhere. Use Docker `sbx` for clients where that matters.
-- **The login keychain file is readable and writable inside the sandbox** (`~/Library/Keychains`), because the Security framework opens it in-process and Claude Code stores its login there. The file is encrypted; reading items still needs securityd and its ACL prompts. Per-client API keys via `secrets.env` avoid the keychain entirely.
-- **Keychain and other Mach services stay reachable.** A process in the sandbox can ask `securityd` for Keychain items; macOS shows an access prompt for items it has no ACL for. 1Password is not reachable from inside (its socket lives under `~`).
+- **Other Mach services stay reachable.** The profile still allows everything by default; a strict profile is step 5 of the security plan. 1Password is not reachable from inside (its socket lives under `~`).
+- **Apps with their own keychain access group** (signed apps using the data protection keychain) do not use the per-client keychain file. Command-line tools do.
 - **Claude Code's own sandbox will not start inside airlock** (macOS does not nest Seatbelt). Claude falls back to running unsandboxed inside the airlock sandbox, which is the point.
 - **Toolchains in your real home are read-only.** Claude's auto-updater is switched off inside (`DISABLE_AUTOUPDATER=1`); run `claude update` outside. `nvm install`, `rustup update` etc. do not work inside airlock. Update tools outside.
 - `sandbox-exec` is marked deprecated by Apple but is what Claude Code, Chrome and others build on.

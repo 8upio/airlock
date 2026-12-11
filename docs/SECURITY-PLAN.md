@@ -20,7 +20,7 @@ Suspected from reading the code; each needs a test on a Mac before and after the
 | # | Finding | Goal violated |
 |---|---|---|
 | F1 | The workspace can write its own control files: `.airlock/tools`, `allow-read`, `secrets.env`. airlock reads them outside the sandbox on the next start. An agent can add `.ssh` to `allow-read`, switch `aws` to `shared`, or add `X=op://Private/<any item>/password` to `secrets.env`, which `op run` then resolves with your login. | 2, 4 |
-| F2 | **Confirmed by test.** Volume passwords are created by the `security` tool, so `security find-generic-password -s airlock -a <any client> -w` returns them without a prompt. The sandbox can read the login keychain file and reach the keychain service. | 2 |
+| F2 | **Confirmed by test, fixed in 0.9.0.** Volume passwords are created by the `security` tool, so `security find-generic-password -s airlock -a <any client> -w` returns them without a prompt. The sandbox can read the login keychain file and reach the keychain service. | 2 |
 | F3 | Volume passwords appear in process arguments (`security add-generic-password -w <pw>`, `op item create password=<pw>`), visible to every local process, including sandboxed ones, via `ps`. | 2 |
 | F4 | All workspaces share `/tmp` and `$TMPDIR`. | 1 |
 | F5 | The profile is `(allow default)`: clipboard, AppleEvents, signals to other processes, all Mach services and all network access are open. | 2, 3 |
@@ -42,13 +42,25 @@ Verified by `tests/integration.zsh` on a GitHub macOS runner (39 checks).
 
 Found on the way and fixed: a background process of the time tracking kept the volume busy, so `airlock close` could fail for up to a minute after leaving a shell; client volumes are no longer indexed by Spotlight.
 
-### Step 2: keychain per client (F2)
+### Step 2: keychain per client (F2) (done in 0.9.0)
 
-- Spike first: does the Security framework resolve the default keychain through `$HOME`? (The login through the symlinked `Library/Keychains` suggests yes.)
-- If yes: `security create-keychain` at `<client home>/Library/Keychains/login.keychain-db`, random password kept in the volume, unlocked before the shell starts. The symlink to the real login keychain and its Seatbelt allow rules go away; `keychain` becomes a tool mode, isolated by default.
-- `gh`, Claude Code and others then store their tokens in the client's keychain inside the encrypted volume.
-- Volume passwords get an access group the sandbox cannot use: after this step the workspace cannot open the real login keychain at all, so F2 is closed by absence.
-- If the spike fails: fall back to per-tool file storage (`gh --insecure-storage`, API keys via `secrets.env`) and deny the keychain service in the sandbox.
+Verified by `tests/integration.zsh` on a GitHub macOS runner. The spike (`tests/spike-keychain.zsh`, three rounds on macOS 26.7) answered how the Security framework finds keychains:
+
+- It goes through `$HOME`. The default keychain and the search list come from `$HOME/Library/Preferences/com.apple.security.plist`; with the client home as `$HOME` your real settings are never read or written.
+- A keychain named `login.keychain-db` in the client home would be the default without a plist, but `unlock-keychain` on it always reports `errSecAuthFailed` although it unlocks (login keychain special case, possibly a check against the account password). The client keychain is therefore `airlock.keychain-db`, named in a plist that airlock writes on every start.
+- A locked keychain makes `security` (and every tool using it) wait for a dialog. With `keychain` isolated and no keychain at all, writing hangs the same way. So the keychain must exist and be unlocked before the shell starts.
+- `securityd` keeps a keychain unlocked across unmount and remount. airlock locks it on close.
+
+What was built:
+
+- **Tool `keychain`, isolated by default.** The symlink to `~/Library/Keychains` and its Seatbelt allow rules are gone; the workspace cannot read the login keychain file (default keychain, by path, `dump-keychain`). F2 is closed by absence: volume passwords stay where they were, the workspace just cannot get there.
+- **Own keychain per client** in the volume, created on the first start, unlocked before every start, locked on close. Password: random, in `.airlock/keychain.pw`, passed to `security -i` on stdin (never in arguments), read-denied inside the sandbox.
+- `gh`, Claude Code and other command-line tools store their tokens there. One login per workspace is needed after the update.
+- `airlock share <client> keychain` restores the old behaviour for one client, with a warning.
+
+Not covered: apps that use the data protection keychain through an access group (signed apps, not command-line tools) talk to `securityd` directly. Narrowing Mach services is part of step 5.
+
+To confirm on a real Mac: a full session with Claude Code and `gh` inside a workspace (login, restart, `airlock close`, reopen), and that no keychain dialog appears.
 
 ### Step 3: repository scan (F7)
 

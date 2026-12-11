@@ -26,7 +26,7 @@ zsh tests/integration.zsh
 
 ## Layout and architecture
 
-- `bin/airlock`: the whole host-side CLI (~1000 lines). Sections: config, secret stores (keychain/bw/op), mount, tool registry, workspace layout, sandbox, terminal, `cmd_*` subcommands, `main` dispatcher at the bottom. Runs with `setopt err_exit pipe_fail no_unset`, so unset variables and failing pipelines abort.
+- `bin/airlock`: the whole host-side CLI (~1300 lines). Sections: config, secret stores (keychain/bw/op), mount, tool registry, workspace layout, sandbox, terminal, `cmd_*` subcommands, `main` dispatcher at the bottom. Runs with `setopt err_exit pipe_fail no_unset`, so unset variables and failing pipelines abort.
 - `share/workspace.zsh`: the `airlock`/`al` function used **inside** a workspace shell (`pull`, `status`, `clone`, `note`, `time`, …). Separate from `bin/airlock`.
 - `share/banner.zsh`: start banner shown in workspace shells.
 - `share/tools.conf`: tool registry (`name default kind paths`), overridable via `~/.config/airlock/tools.conf`.
@@ -36,8 +36,9 @@ zsh tests/integration.zsh
 
 1. `ensure_layout` regenerates `<client>/.airlock/` on **every** start: applies tool modes (`apply_tools`), writes `zsh/.zshrc` etc. from a heredoc, and **copies** `share/banner.zsh` and `share/workspace.zsh` into `<client>/.airlock/zsh/`. The sandbox cannot read the airlock checkout or the registry, so anything the in-sandbox code needs must be copied or snapshotted there (see `zsh/status`).
 2. If control files (`tools`, `allow-read`, `secrets.env`, `network`, …) changed since the last start, airlock shows the change and asks for confirmation (`control_sums` / `control_trust`, checksums in `~/.config/airlock/state/<client>.sums`).
-3. `gen_profile` writes the Seatbelt profile: `allow default`, deny `file-read-data file-write*` under `/Users` and `/Volumes`, then allow back the shared-ro tool paths, shared-rw paths, `allow-read` extras and the client volume. After that: `.airlock/` is read-only except `home`, `claude`, `time`, `tmp`, `zsh_history`, `gitconfig` and `ssh/known_hosts`; signals only within the same sandbox; no AppleEvents; no clipboard unless the `clipboard` tool is shared.
-4. The command is wrapped in env (`HOME=<client>/.airlock/home`, `ZDOTDIR`, `GIT_CONFIG_GLOBAL`, `CLAUDE_CONFIG_DIR`, …), then secrets from `secrets.env` (`op run` for `op://` refs, resolved **outside** the sandbox), then outermost an `env -u` that scrubs password-manager sessions.
+3. `ensure_keychain` (tool `keychain` isolated, the default): creates `<client>/.airlock/home/Library/Keychains/airlock.keychain-db` on the first start, rewrites the plist in the client home that makes it the default keychain, and unlocks it through `security -i` on stdin. `do_unmount` locks it again.
+4. `gen_profile` writes the Seatbelt profile: `allow default`, deny `file-read-data file-write*` under `/Users` and `/Volumes`, then allow back the shared-ro tool paths, shared-rw paths, `allow-read` extras and the client volume. After that: `.airlock/` is read-only except `home`, `claude`, `time`, `tmp`, `zsh_history`, `gitconfig` and `ssh/known_hosts`; signals only within the same sandbox; no AppleEvents; no clipboard unless the `clipboard` tool is shared; `.airlock/keychain.pw` is unreadable.
+5. The command is wrapped in env (`HOME=<client>/.airlock/home`, `ZDOTDIR`, `GIT_CONFIG_GLOBAL`, `CLAUDE_CONFIG_DIR`, …), then secrets from `secrets.env` (`op run` for `op://` refs, resolved **outside** the sandbox), then outermost an `env -u` that scrubs password-manager sessions.
 
 ### Invariants to keep
 
@@ -48,6 +49,16 @@ zsh tests/integration.zsh
 - Tool modes (`isolated` / `shared` / `shared-ro`) are realized as symlinks in the client `$HOME`. Never delete client data: an isolated path replaced by a shared one is parked as `<path>.airlock-isolated` and restored on re-isolate. Never create files through a symlinked parent (it would land in the real home); `apply_tools` checks this.
 - Password-manager sessions (`OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*`, `OP_CONNECT_*`, `BW_SESSION`, …) must never reach a workspace, except when set on purpose in that client's `secrets.env`.
 - Commands needing the host (`close`, `tools`, `secret`, `update`, …) don't work inside the sandbox; `workspace.zsh` says so instead of trying.
+
+- Keychain: the Security framework finds keychains through `$HOME`. Never name a keychain `login.keychain-db` (unlock then always reports an error), never run `security default-keychain -s` or `list-keychains -s` without `HOME=<client home>` (it would change the user's real settings), and remember that a locked or missing default keychain makes tools hang on a dialog nobody sees. `tests/spike-keychain.zsh` records how this was found; it is CI only.
+
+## Working rules
+
+- Work on a branch; merge to `main` fast-forward once `test.yml` is green on it.
+- Every security claim gets a test first that fails, then the fix. Known gaps are `xfail` entries. Seatbelt is undocumented: don't trust a guess, let the macOS runner decide.
+- Never put a real client name into the repo, commit messages or examples; examples use `acme`.
+- Background processes must not hold anything on the client volume (cwd, open files): it blocks unmount.
+- In tests, wrap anything that might wait for a dialog in the `T <seconds>` helper.
 
 ## When adding or changing a subcommand
 
