@@ -17,13 +17,13 @@ None of them combines per-client identity, an OS sandbox, encrypted per-client v
 
 ## 0.7: quick wins (small, mostly hardening)
 
-- [ ] **macOS integration tests in CI** (own backlog). `macos-latest` runner: create a volume, mount, run commands in the sandbox, assert that `~/.ssh` and other clients are denied and the workspace is writable. Would have caught the `file-read-data` vs `file-read*` bug.
+- [x] **macOS integration tests in CI** (own backlog). `macos-latest` runner: create a volume, mount, run commands in the sandbox, assert that `~/.ssh` and other clients are denied and the workspace is writable. Would have caught the `file-read-data` vs `file-read*` bug.
 - [ ] **Scrub inherited secrets** (oUI, ora). Before the sandbox starts, unset token variables from the outer shell (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `KUBECONFIG`, `VAULT_TOKEN`, `DATABASE_URL`, …) and interpreter hooks (`DYLD_*`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `BASH_ENV`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`). Only `secrets.env` puts tokens back in.
 - [ ] **Protect `.git/hooks`, `.git/config` and `.envrc`** (ora, ai-jail). Seatbelt deny on writes via path regex under `repos/`, so code inside the sandbox cannot plant a hook or a direnv file that runs on the next `cd`. Opt-out per client for maintenance.
 - [ ] **`airlock denials <client>`** (ora `--verbose`, ai-jail audit log). Shows Seatbelt deny events of the client's processes from the unified log (`log show --predicate 'sender == "Sandbox"'`), with a hint which tool or `allow-read` entry would fix it. Turns yesterday's manual debugging into one command.
 - [ ] **`airlock accounts <client>`** (oUI side panel). Login status per tool: `gh auth status`, `aws sts get-caller-identity`, Claude account, ngrok config, SSH key registered. Also shown compactly in the banner.
 - [ ] **Warn outside airlock** (tentaqles: "the folder decides"). Optional hook for the normal `~/.zshrc`: entering `~/clients/<x>` without being in its airlock shell prints a one-line warning with `airlock open <x>`.
-- [ ] **Signed provenance for releases** (tentaqles installer). `actions/attest-build-provenance` in the release job; `get.sh` runs `gh attestation verify` when `gh` is logged in, on top of the SHA-256 check.
+- [x] **Signed provenance for releases** (tentaqles installer). `actions/attest-build-provenance` in the release job; `get.sh` runs `gh attestation verify` when `gh` is logged in, on top of the SHA-256 check.
 
 ## 0.8: identity
 

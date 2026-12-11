@@ -44,7 +44,7 @@ Found on the way and fixed: a background process of the time tracking kept the v
 
 ### Step 2: keychain per client (F2) (done in 0.9.0)
 
-Verified by `tests/integration.zsh` on a GitHub macOS runner (59 checks, 16 of them for the keychain). The spike (`tests/spike-keychain.zsh`, three rounds on macOS 26.7) answered how the Security framework finds keychains:
+Verified by `tests/integration.zsh` on a GitHub macOS runner (60 checks, 16 of them for the keychain). The spike (`tests/spike-keychain.zsh`, three rounds on macOS 26.7) answered how the Security framework finds keychains:
 
 - It goes through `$HOME`. The default keychain and the search list come from `$HOME/Library/Preferences/com.apple.security.plist`; with the client home as `$HOME` your real settings are never read or written.
 - A keychain named `login.keychain-db` in the client home would be the default without a plist, but `unlock-keychain` on it always reports `errSecAuthFailed` although it unlocks (login keychain special case, possibly a check against the account password). The client keychain is therefore `airlock.keychain-db`, named in a plist that airlock writes on every start.
@@ -60,7 +60,7 @@ What was built:
 
 Not covered: apps that use the data protection keychain through an access group (signed apps, not command-line tools) talk to `securityd` directly. Narrowing Mach services is part of step 5.
 
-To confirm on a real Mac: a full session with Claude Code and `gh` inside a workspace (login, restart, `airlock close`, reopen), and that no keychain dialog appears.
+Confirmed on a real Mac: a session with Claude Code and `gh` inside a workspace (login, `airlock close`, reopen) keeps `gh` signed in, and no keychain dialog appears.
 
 ### Step 3: repository scan (F7)
 
