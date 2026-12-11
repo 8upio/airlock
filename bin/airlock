@@ -718,7 +718,7 @@ gen_profile() {
   # turn "this socket" into "whatever the link points to". Seatbelt compares
   # the real path, so a link in place of a listed socket simply does not match.
   local -a named=()      # single sockets allowed by name, outside the volume
-  local -a above=()      # their folders below the shared temp directories
+  local -a above=()      # the folders on the way to them
   for p in ${(f)"$(net_sockets $name)"}; do
     named+=("(literal $(sb_quote $(sb_real $p)))")
     print -r -- "  $named[-1]   ; airlock net $name socket $p"
@@ -802,13 +802,12 @@ sb_real() {   # path -> the same with macOS's /tmp, /var and /etc written out, w
   esac
 }
 
-sb_above() {   # real path -> its folders below the temp directories every workspace can write, one per line
-  local d=${1:h} top
-  for top in /private/tmp $(sb_real ${${TMPDIR:-/private/tmp}%/}); do
-    [[ $d == $top/* ]] || continue
-    while [[ $d != $top ]]; do print -r -- $d; d=${d:h}; done
-    return 0
-  done
+sb_above() {   # real path -> every folder on the way to it, one per line
+  # All of them, not only those below /tmp: which of them a workspace could
+  # move away depends on owners airlock does not want to guess. Denying writes
+  # on the folder itself does not stop anyone from creating files in it.
+  local d=${1:h}
+  while [[ $d == /?* ]]; do print -r -- $d; d=${d:h}; done
   return 0
 }
 

@@ -161,6 +161,7 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   # the same for a folder on the way to a listed socket
   zsh $A net ci-a socket /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
   expect "nor a folder on the way to a listed socket"                      no "mkdir /private/tmp/airlock-ci-d || mkdir -p /private/tmp/airlock-ci-e/in && mv /private/tmp/airlock-ci-e /private/tmp/airlock-ci-d"
+  expect "while files in those folders can still be created"               yes ": > /private/tmp/airlock-ci-x.sock && mktemp >/dev/null"
   zsh $A net ci-a socket remove /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
   rm -rf /private/tmp/airlock-ci-d /private/tmp/airlock-ci-e
 else
