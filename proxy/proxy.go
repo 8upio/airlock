@@ -67,6 +67,10 @@ type proxy struct {
 	transport *http.Transport
 }
 
+// logMax is the size at which the log file is moved to <name>.1, replacing
+// the one before. A variable so that the test can lower it.
+var logMax int64 = 4 << 20
+
 func newProxy(cfg config, token string) *proxy {
 	p := &proxy{cfg: cfg, token: token, session: map[string]string{}, queue: map[string]*pending{}}
 	p.dialer = &net.Dialer{Timeout: 15 * time.Second, Control: p.guardDial}
@@ -207,7 +211,9 @@ func (p *proxy) record(verdict, host, port, reason string) {
 	}
 	// Opened and closed for every line: a file held open on the client volume
 	// would block unmounting it.
-	if st, err := os.Lstat(p.cfg.logFile); err == nil && st.Size() > 4<<20 {
+	// Rotation: one older file is kept, so the log never takes more than about
+	// twice logMax of the client volume.
+	if st, err := os.Lstat(p.cfg.logFile); err == nil && st.Size() > logMax {
 		os.Rename(p.cfg.logFile, p.cfg.logFile+".1")
 	}
 	f, err := os.OpenFile(p.cfg.logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o644)

@@ -228,7 +228,7 @@ airlock() {
       [[ -r $nf ]] && awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny" || $1 == "port" || $1 == "socket") && NF == 2 { printf "%-8s %s\n", $1, $2 }' $nf
       [[ -r $nd ]] && awk '{ sub(/#.*/, "") } $1 == "allow" && NF == 2 { printf "%-8s %-32s (for every client)\n", $1, $2 }' $nd
       if [[ -r $nl ]]; then
-        local -a blocked=(${(f)"$(LC_ALL=C tr -d '\000-\010\013-\037\177' <$nl | awk -F'\t' '$2 == "deny" || $2 == "ask-deny" || $2 == "local" { n[$3]++; last[$3] = $1 } END { for (t in n) printf "%s  %-40s %d times\n", last[t], t, n[t] }' | sort | tail -n 15)"})
+        local -a blocked=(${(f)"$({ [[ -r $nl.1 ]] && cat $nl.1; cat $nl } | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '$2 == "deny" || $2 == "ask-deny" || $2 == "local" { n[$3]++; last[$3] = $1 } END { for (t in n) printf "%s  %-40s %d times\n", last[t], t, n[t] }' | sort | tail -n 15)"})
         if (( ${#blocked} )); then
           print; print "refused (last time, target):"
           print -rl -- "  ${^blocked}"

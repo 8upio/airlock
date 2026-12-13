@@ -344,6 +344,7 @@ else
   expect "git uses the ssh wrapper"                            yes "[ \"\$GIT_SSH_COMMAND\" = \"'$ra/.airlock/bin/ssh'\" ]"
   expect "the workspace cannot change its network list"        no  "echo 'allow evil.example' >> $ra/.airlock/network"
   expect "the workspace cannot write the network log"          no  "echo x >> $ra/.airlock/net.log"
+  expect "nor the older half the proxy keeps beside it"        no  "echo x >> $ra/.airlock/net.log.1"
   expect "the workspace cannot replace its copy of the proxy"  no  "echo x > $ra/.airlock/bin/airlock-proxy"
   # the control socket: whoever reaches it answers the questions of mode ask
   inside "sleep 6" >/dev/null 2>&1 &
@@ -359,6 +360,10 @@ else
   wait $job
   out=$(zsh $A net ci-a log 2>/dev/null)
   [[ $out == *" log "*"$ip:18080"* ]] && ok "airlock net log shows what passed unlisted" || bad "airlock net log shows what passed unlisted"
+  print -r -- "2026-01-01T00:00:00Z"$'\t'"log"$'\t'"older.example:443"$'\t'"test" >$ra/.airlock/net.log.1
+  out=$(zsh $A net ci-a log 2>&1)
+  [[ $out == *"older.example:443"*"$ip:18080"* ]] && ok "airlock net log also reads the rotated file, older lines first" || bad "airlock net log also reads the rotated file, older lines first: ${${out//$'\n'/ }[1,300]}"
+  rm -f $ra/.airlock/net.log.1
 
   # the session token never appears in an argument list
   samples=$(mktemp)

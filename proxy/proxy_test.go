@@ -458,6 +458,50 @@ func TestLogFileIsNotFollowedThroughALink(t *testing.T) {
 	}
 }
 
+func TestLogRotation(t *testing.T) {
+	old := logMax
+	logMax = 200
+	defer func() { logMax = old }()
+	r := newRig(t, "mode log\n")
+	for i := 0; i < 40; i++ {
+		r.p.record("log", fmt.Sprintf("host%02d.example", i), "443", "test")
+	}
+	cur, err := os.ReadFile(r.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev, err := os.ReadFile(r.log + ".1")
+	if err != nil {
+		t.Fatalf("no rotated file: %v", err)
+	}
+	// each file stays near the limit: the limit plus at most one line
+	if len(cur) > 300 || len(prev) > 300 {
+		t.Fatalf("files larger than the limit allows: %d and %d bytes", len(cur), len(prev))
+	}
+	if !strings.Contains(string(cur), "host39.example") {
+		t.Fatalf("the newest line is not in the current file: %q", cur)
+	}
+	if strings.Contains(string(cur)+string(prev), "host00.example") {
+		t.Fatal("the oldest line is still kept: nothing was dropped")
+	}
+	// the two files together are the unbroken end of the log
+	all := string(prev) + string(cur)
+	lines := strings.Split(strings.TrimSpace(all), "\n")
+	for i, l := range lines {
+		want := fmt.Sprintf("host%02d.example", 40-len(lines)+i)
+		if !strings.Contains(l, want) {
+			t.Fatalf("line %d is %q, want %s: lines lost or out of order", i, l, want)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(r.log)); len(entries) > 0 {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), filepath.Base(r.log)) && e.Name() != filepath.Base(r.log) && e.Name() != filepath.Base(r.log)+".1" {
+				t.Fatalf("unexpected file %s", e.Name())
+			}
+		}
+	}
+}
+
 func TestControlSocket(t *testing.T) {
 	_, addr := upstream(t)
 	r := newRig(t, "mode ask\n")

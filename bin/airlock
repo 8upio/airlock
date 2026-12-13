@@ -1167,14 +1167,14 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
       local log=$a/net.log
       [[ -f $log && ! -L $log ]] || { info "nothing recorded yet for $n"; return 0 }
       [[ ${1:-40} == <1-> ]] || die "usage: airlock net $n log [lines]"
-      tail -n ${1:-40} "$log" | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '{ printf "%s  %-9s %-40s %s\n", $1, $2, $3, $4 }' ;;
+      { [[ -f $log.1 && ! -L $log.1 ]] && cat "$log.1"; cat "$log" } | tail -n ${1:-40} | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '{ printf "%s  %-9s %-40s %s\n", $1, $2, $3, $4 }' ;;
     learn)
       local log=$a/net.log ans count target rule changed=
       [[ -f $log && ! -L $log ]] || die "nothing recorded yet for $n (the log fills in mode log)"
       local -A asked=()
       local -a dopt=()
       x=$(net_defaults); [[ -n $x ]] && dopt=(--defaults "$x")
-      for x in ${(f)"$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$log" | awk -F'\t' '$2 == "log" || $2 == "ask-allow" { c[$3]++ } END { for (t in c) print c[t] "\t" t }' | sort -rn)"}; do
+      for x in ${(f)"$({ [[ -f $log.1 && ! -L $log.1 ]] && cat "$log.1"; cat "$log" } | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '$2 == "log" || $2 == "ask-allow" { c[$3]++ } END { for (t in c) print c[t] "\t" t }' | sort -rn)"}; do
         count=${x%%$'\t'*} target=${x#*$'\t'}
         rule=$target
         [[ $target == *:(80|443) ]] && rule=${target%:*}

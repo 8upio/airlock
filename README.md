@@ -278,6 +278,8 @@ Changes to the list apply to open shells at once; switching to or from `off` and
 
 **Mode ask.** `airlock open` opens a second window with `airlock net <client> watch`, where waiting connections are listed and you answer with one key. If no watch window is open, a macOS dialog asks instead (`AIRLOCK_NET_DIALOG=0` turns that off). The question never appears inside the workspace, where the agent could answer it.
 
+**The log.** `<client>/.airlock/net.log`, inside the encrypted volume, one line per connection. At 4 MB it is moved to `net.log.1`, replacing the one before, so it never takes more than about 8 MB. `airlock net <client> log` and `learn` read both.
+
 **For every client.** `share/network.defaults` lists GitHub, the Claude API and the usual package registries. To change it, copy it to `~/.config/airlock/network.defaults`. `AIRLOCK_NET=log` in the config sets the mode for clients that have none of their own.
 
 **This Mac.** Other programs on your Mac listen on local ports: databases, dev servers of other clients. With a network mode a workspace reaches none of them, neither directly nor through the proxy, except the ports you list with `airlock net <client> port`. Servers the workspace starts itself can be reached from your browser as before.
