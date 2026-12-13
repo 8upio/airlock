@@ -27,7 +27,7 @@ scripts/build-proxy
 zsh tests/integration.zsh
 ```
 
-`tests/integration.zsh` creates real encrypted volumes and Keychain items for the clients `ci-a`, `ci-b`, `ci-c`, isolated from the user's setup via `AIRLOCK_VAULTS=~/Airlock-ci`, `AIRLOCK_MOUNTS=~/clients-ci` and `AIRLOCK_CONFIG=/dev/null`, and removes them on exit. It checks the promises of SECURITY-PLAN.md from inside the sandbox with `expect "<what>" yes|no '<shell snippet>'`; known open gaps use `xfail`. There is no way to run a single test: comment out the rest or run the snippet by hand with `zsh bin/airlock run ci-a -- /bin/sh -c '…'`. It writes to the login keychain and `~/.config/airlock/state`, so ask before running it locally.
+`tests/integration.zsh` creates real encrypted volumes and Keychain items for the clients `ci-a`, `ci-b`, `ci-c` (the last one larger, for `airlock compact`), isolated from the user's setup via `AIRLOCK_VAULTS=~/Airlock-ci`, `AIRLOCK_MOUNTS=~/clients-ci` and `AIRLOCK_CONFIG=/dev/null`, and removes them on exit. It checks the promises of SECURITY-PLAN.md from inside the sandbox with `expect "<what>" yes|no '<shell snippet>'`; known open gaps use `xfail`. There is no way to run a single test: comment out the rest or run the snippet by hand with `zsh bin/airlock run ci-a -- /bin/sh -c '…'`. It writes to the login keychain and `~/.config/airlock/state`, so ask before running it locally.
 
 `profile`, `help` and `version` are the only subcommands that run off macOS (see `main`). Anything else (`new`, `open`, `shell`, `run`) touches real encrypted volumes, the Keychain and password managers: never run those against the user's real clients to "test" a change. `./install.sh` symlinks `~/.local/bin/airlock` to this checkout.
 
