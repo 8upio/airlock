@@ -35,8 +35,34 @@ _al_each_parallel() {   # git-args... -> run in all repos at once, print one lin
   rm -rf $tmp
 }
 
+_al_volume_note() {   # [used-percent free] -> one line when the volume is nearly full, nothing otherwise
+  local pct=${1:-} free=${2:-}
+  if (( ! $# )); then
+    local -a l=(${=$(df -h $AIRLOCK_ROOT 2>/dev/null | tail -1)})
+    (( ${#l} >= 5 )) || return 0
+    pct=${l[5]%\%} free=${l[4]}
+  fi
+  [[ $pct == <-> ]] && (( pct >= 90 )) || return 0
+  print -r -- "volume ${pct}% full, $free free. Tools fail in odd ways when it fills up (logins, builds). See what takes the room: al space"
+}
+
+_al_space() {   # the largest folders of this workspace: caches, home, repos
+  local h=$AIRLOCK_ROOT/.airlock/home
+  local -a dirs=($h/Library/Caches/*(N/) $h/*(N/) $h/.*(N/) $AIRLOCK_ROOT/.airlock/claude(N/) $AIRLOCK_ROOT/.airlock/tmp(N/) $AIRLOCK_ROOT/repos/*(N/))
+  dirs=(${dirs:#$h/Library})
+  local -a l=(${=$(df -h $AIRLOCK_ROOT 2>/dev/null | tail -1)})
+  (( ${#l} >= 5 )) && print -r -- "volume  ${l[3]} used, ${l[4]} free (${l[5]})"
+  (( ${#dirs} )) || return 0
+  print "measuring, this can take a minute…"
+  du -xsk -- $dirs 2>/dev/null | sort -rn | head -n 12 | awk -v root="$AIRLOCK_ROOT/" '
+    { k = $1; sub(/^[0-9]+[ \t]+/, ""); if (index($0, root) == 1) $0 = substr($0, length(root) + 1)
+      if (k >= 1048576) printf "  %6.1f GB  %s\n", k / 1048576, $0; else printf "  %6.0f MB  %s\n", k / 1024, $0 }'
+  print "Caches can go (the tool builds them again): go clean -cache, npm cache clean --force, or delete the folder."
+}
+
 _al_status() {
   local -a repos=(${(f)"$(_al_repos)"}); local r br dirty ab ahead behind when state
+  local note=$(_al_volume_note); [[ -n $note ]] && print -r -- $'  \e[38;5;167m'"$note"$'\e[0m'
   (( ${#repos} )) || { print "no repos in $AIRLOCK_ROOT/repos"; return 0 }
   for r in $repos; do
     br=$(git -C $r symbolic-ref --short -q HEAD 2>/dev/null || git -C $r rev-parse --short HEAD 2>/dev/null)
@@ -145,6 +171,7 @@ airlock() {
     pull)   print "pulling (fast-forward only)…"; _al_each_parallel pull --ff-only --quiet ;;
     fetch)  print "fetching…"; _al_each_parallel fetch --all --prune --quiet ;;
     status|st) _al_status ;;
+    space|du) _al_space ;;
     each)
       (( $# )) || { print "usage: airlock each <command…>"; return 1 }
       local r
@@ -228,6 +255,7 @@ airlock commands in this workspace:
   scan [repo]       files in the repos that run code by themselves (hooks, MCP, .envrc, …)
   net               network mode, allowed hosts, what was refused
   env               workspace, isolated/shared tools, secret names
+  space             how full the volume is and the largest folders in it
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
 HELP
@@ -240,7 +268,7 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
   elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})

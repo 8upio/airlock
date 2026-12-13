@@ -18,6 +18,8 @@ zsh bin/airlock help >/dev/null && zsh bin/airlock version
 mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generated Seatbelt profile
 # repository scan tests, run anywhere and touch nothing outside a temp dir (CI: test.yml)
 zsh tests/scan.zsh
+# commands inside a workspace that need no volume (CI: test.yml)
+zsh tests/workspace.zsh
 # the network proxy: Go tests run anywhere; build-proxy writes libexec/ (git-ignored), needed by the integration tests
 (cd proxy && gofmt -l . && go vet ./... && go test ./...)
 scripts/build-proxy

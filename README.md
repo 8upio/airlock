@@ -92,6 +92,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 |---|---|
 | `airlock pull` / `fetch` | `git pull --ff-only` / `git fetch --all --prune` in every repo under `repos/`, in parallel; repos without upstream are skipped |
 | `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
+| `airlock space` | how full the volume is and its largest folders (caches first) |
 | `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
 | `airlock clone <url \| owner/repo> [dir]` | clone into `repos/` and cd there; `owner/repo` goes through `gh` with the workspace's login (GHE: set `GH_HOST` in `secrets.env`) |
 | `airlock clone --org <owner> [--match x]` | clone every repo of an org that is not in `repos/` yet, 4 at a time, archived repos skipped |
@@ -110,7 +111,7 @@ Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `upd
 
 ### Start banner
 
-Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
+Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. From 90 % usage on, the banner and `airlock status` warn that the volume is nearly full: a full volume makes tools fail in ways that do not mention the disk (Claude Code cannot save its login, builds stop). Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
 
 ### Time tracking
 

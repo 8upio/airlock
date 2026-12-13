@@ -33,6 +33,8 @@
   # ---- volume ----
   local -a df_line=(${=$(df -h "$root" 2>/dev/null | tail -1)})
   (( ${#df_line} >= 4 )) && _airlock_row volume "${df_line[3]} used, ${df_line[4]} free ${c_dim}(encrypted)${rst}"
+  local full=; (( $+functions[_al_volume_note] )) && full=$(_al_volume_note)
+  [[ -n $full ]] && print -r -- "  ${c_bad}${full}${rst}"
 
   # ---- tools (precomputed outside the sandbox) ----
   if [[ -r $a/zsh/status ]]; then
