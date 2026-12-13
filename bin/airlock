@@ -7,6 +7,7 @@
 #   airlock run <client> -- cmd          run one command inside the client sandbox
 #   airlock close <client>|-a            unmount one client or all
 #   airlock list                         list clients and mount state
+#   airlock compact <client>|-a          give the room of deleted files back to your disk (client closed)
 #   airlock tools <client>               show which tools are isolated or shared
 #   airlock isolate <client> <tool...>   keep a tool's config/login inside the workspace
 #   airlock share <client> [--ro] <tool...>  pass a tool through from your real home
@@ -1435,6 +1436,30 @@ cmd_close() {
   fi
 }
 
+compact_one() {   # name: the image keeps its size when files are deleted inside, until it is compacted
+  local n=$1 b=$(bundle_of $1) before after
+  before=$(du -sk "$b" | awk '{print $1}')
+  secret_read $n | tr -d '\n' | hdiutil compact "$b" -stdinpass -batteryallowed -quiet || die "compact failed for $n"
+  after=$(du -sk "$b" | awk '{print $1}')
+  info "$n: $(( (before + 512) / 1024 )) MB -> $(( (after + 512) / 1024 )) MB on disk"
+}
+
+cmd_compact() {   # client|-a
+  if [[ ${1:-} == -a || ${1:-} == --all ]]; then
+    local b n rc=0
+    for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
+      n=${${b:t}%.sparsebundle}
+      if is_mounted $n; then warn "$n is open, skipped (airlock close $n)"; continue; fi
+      ( compact_one $n ) || rc=1
+    done
+    return $rc
+  fi
+  local n=${1:-}; valid_name $n
+  [[ -d $(bundle_of $n) ]] || die "no such client '$n'"
+  is_mounted $n && die "$n is open. Close it first: airlock close $n"
+  compact_one $n
+}
+
 cmd_list() {
   local b n
   for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
@@ -1814,7 +1839,7 @@ cmd_time() {
   return 0
 }
 
-usage() { sed -n '2,24p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,25p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -1830,6 +1855,7 @@ main() {
     run)          cmd_run "$@" ;;
     close|c)      cmd_close "$@" ;;
     list|ls)      cmd_list ;;
+    compact)      cmd_compact "$@" ;;
     tools|t)      cmd_tools "$@" ;;
     isolate)      cmd_isolate "$@" ;;
     share)        cmd_share "$@" ;;

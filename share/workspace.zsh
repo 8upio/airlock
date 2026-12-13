@@ -58,6 +58,7 @@ _al_space() {   # the largest folders of this workspace: caches, home, repos
     { k = $1; sub(/^[0-9]+[ \t]+/, ""); if (index($0, root) == 1) $0 = substr($0, length(root) + 1)
       if (k >= 1048576) printf "  %6.1f GB  %s\n", k / 1048576, $0; else printf "  %6.0f MB  %s\n", k / 1024, $0 }'
   print "Caches can go (the tool builds them again): go clean -cache, npm cache clean --force, or delete the folder."
+  print "Your disk gets the room back only after, in a normal terminal: airlock close $AIRLOCK && airlock compact $AIRLOCK"
 }
 
 _al_status() {
@@ -235,7 +236,7 @@ airlock() {
         fi
       fi ;;
     banner) [[ -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ;;
-    open|shell|close|c|new|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
+    open|shell|close|c|compact|new|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
       print "'airlock $sub' needs the Mac outside the sandbox: run it in a normal terminal."
       [[ $sub == (close|c) ]] && print "(leave this shell first, or open files keep the volume busy)"
       return 1 ;;

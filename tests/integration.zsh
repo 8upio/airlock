@@ -468,6 +468,18 @@ rm -f $rec
 out=$(zsh $A close -a 2>&1); left=$(zsh $A list | grep '●')
 [[ -z $left ]] && ok "close --all unmounts everything (no force)" || bad "close --all unmounts everything (no force): ${${out//$'\n'/ }[1,900]} | still mounted: ${left//$'\n'/ }"
 
+print "== compact"
+T 120 zsh $A run ci-a -- /bin/sh -c "head -c 300000000 /dev/urandom >$ra/.airlock/tmp/big && sync && rm $ra/.airlock/tmp/big && echo kept >$ra/compact-marker" </dev/null >/dev/null 2>&1
+zsh $A compact ci-a >/dev/null 2>&1 && bad "compact refuses an open client" || ok "compact refuses an open client"
+zsh $A close ci-a >/dev/null 2>&1
+before=$(du -sk $AIRLOCK_VAULTS/ci-a.sparsebundle | awk '{print $1}')
+out=$(T 300 zsh $A compact ci-a 2>&1); rc=$?
+after=$(du -sk $AIRLOCK_VAULTS/ci-a.sparsebundle | awk '{print $1}')
+(( rc == 0 && before - after > 200000 )) && ok "compact gives the room of a deleted 300 MB file back ($(( before / 1024 )) MB -> $(( after / 1024 )) MB)" || bad "compact gives the room of a deleted 300 MB file back: rc=$rc before=$before after=$after ${${out//$'\n'/ }[1,400]}"
+[[ $(T 60 zsh $A run ci-a -- /bin/cat $ra/compact-marker </dev/null 2>/dev/null) == kept ]] && ok "the volume opens after compact and its files are there" || bad "the volume opens after compact and its files are there"
+zsh $A close -a >/dev/null 2>&1
+T 300 zsh $A compact -a >/dev/null 2>&1 && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client"
+
 print "\n$pass passed, $failed failed, $known known gaps"
 print -r -- "::notice title=airlock tests::$pass passed, $failed failed, $known known gaps"
 (( failed == 0 ))

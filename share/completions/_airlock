@@ -28,6 +28,7 @@ _airlock() {
     'shell:mount and enter the sandboxed shell here'
     'run:run one command inside the client sandbox'
     'close:unmount a client (-a: all)'
+    'compact:shrink a closed client image (-a: all)'
     'list:list clients and mount state'
     'tools:show or set isolated/shared tools'
     'isolate:keep tools inside the workspace'
@@ -61,6 +62,8 @@ _airlock() {
       else
         _airlock_clients; compadd -- -a --all -f
       fi ;;
+    compact)
+      _airlock_clients; compadd -- -a --all ;;
     scan)
       case $CURRENT in
         3) _airlock_clients ;;

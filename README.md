@@ -113,6 +113,15 @@ Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `upd
 
 Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. From 90 % usage on, the banner and `airlock status` warn that the volume is nearly full: a full volume makes tools fail in ways that do not mention the disk (Claude Code cannot save its login, builds stop). Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
 
+### Disk space
+
+A client volume holds up to 50 GB (`AIRLOCK_SIZE` for new ones). Its image in `~/Airlock/` grows as the volume fills and does not shrink when you delete files inside. Build caches are the usual reason a volume fills up: `airlock space` in the workspace lists the largest folders. To give freed room back to your disk, close the client and compact its image:
+
+```zsh
+airlock close acme
+airlock compact acme      # or: airlock compact --all, skips open clients
+```
+
 ### Time tracking
 
 Every airlock shell writes a heartbeat once a minute while you are at the keyboard (no input for `AIRLOCK_IDLE_MIN`, default 5, counts as a break). A minute counts once, however many shells you have open for that client. The data stays in the client volume (`.airlock/time/`).
