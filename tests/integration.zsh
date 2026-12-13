@@ -469,14 +469,20 @@ out=$(zsh $A close -a 2>&1); left=$(zsh $A list | grep '●')
 [[ -z $left ]] && ok "close --all unmounts everything (no force)" || bad "close --all unmounts everything (no force): ${${out//$'\n'/ }[1,900]} | still mounted: ${left//$'\n'/ }"
 
 print "== compact"
-T 120 zsh $A run ci-a -- /bin/sh -c "head -c 300000000 /dev/urandom >$ra/.airlock/tmp/big && sync && rm $ra/.airlock/tmp/big && echo kept >$ra/compact-marker" </dev/null >/dev/null 2>&1
-zsh $A compact ci-a >/dev/null 2>&1 && bad "compact refuses an open client" || ok "compact refuses an open client"
-zsh $A close ci-a >/dev/null 2>&1
-before=$(du -sk $AIRLOCK_VAULTS/ci-a.sparsebundle | awk '{print $1}')
-out=$(T 300 zsh $A compact ci-a 2>&1); rc=$?
-after=$(du -sk $AIRLOCK_VAULTS/ci-a.sparsebundle | awk '{print $1}')
-(( rc == 0 && before - after > 200000 )) && ok "compact gives the room of a deleted 300 MB file back ($(( before / 1024 )) MB -> $(( after / 1024 )) MB)" || bad "compact gives the room of a deleted 300 MB file back: rc=$rc before=$before after=$after ${${out//$'\n'/ }[1,400]}"
-[[ $(T 60 zsh $A run ci-a -- /bin/cat $ra/compact-marker </dev/null 2>/dev/null) == kept ]] && ok "the volume opens after compact and its files are there" || bad "the volume opens after compact and its files are there"
+# the other test volumes are 200 MB and full-size on disk from the start: this needs room to grow and shrink
+rc3=$AIRLOCK_MOUNTS/ci-c
+AIRLOCK_SIZE=2g zsh $A new ci-c >/dev/null 2>&1 || bad "airlock new ci-c"
+out=$(inside "echo kept >$rc3/compact-marker && head -c 400000000 /dev/urandom >$rc3/.airlock/tmp/big && sync" ci-c 2>&1) || bad "compact: test setup, writing 400 MB: ${${out//$'\n'/ }[1,300]}"
+zsh $A compact ci-c >/dev/null 2>&1 && bad "compact refuses an open client" || ok "compact refuses an open client"
+zsh $A close ci-c >/dev/null 2>&1
+full=$(du -sk $AIRLOCK_VAULTS/ci-c.sparsebundle | awk '{print $1}')
+inside "rm $rc3/.airlock/tmp/big && sync" ci-c >/dev/null 2>&1
+zsh $A close ci-c >/dev/null 2>&1
+before=$(du -sk $AIRLOCK_VAULTS/ci-c.sparsebundle | awk '{print $1}')
+out=$(T 300 zsh $A compact ci-c 2>&1); rc=$?
+after=$(du -sk $AIRLOCK_VAULTS/ci-c.sparsebundle | awk '{print $1}')
+(( rc == 0 && full > 390000 && full - after > 300000 )) && ok "compact gives the room of a deleted 400 MB file back ($(( full / 1024 )) MB with the file, $(( before / 1024 )) MB after deleting, $(( after / 1024 )) MB after compact)" || bad "compact gives the room of a deleted 400 MB file back: rc=$rc full=$full before=$before after=$after ${${out//$'\n'/ }[1,400]}"
+[[ $(inside "cat $rc3/compact-marker" ci-c 2>/dev/null) == kept ]] && ok "the volume opens after compact and its files are there" || bad "the volume opens after compact and its files are there"
 zsh $A close -a >/dev/null 2>&1
 T 300 zsh $A compact -a >/dev/null 2>&1 && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client"
 
