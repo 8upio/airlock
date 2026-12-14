@@ -51,13 +51,36 @@ command -v go >/dev/null || die "needs Go to rebuild airlock-proxy for the compa
 say "rebuilding airlock-proxy from $tag"
 zsh $tmp/src/scripts/build-proxy $tmp/src/libexec >/dev/null || die "could not build airlock-proxy from $tag"
 [[ -f $pkg/libexec/airlock-proxy-arm64 && -f $pkg/libexec/airlock-proxy-amd64 ]] || die "the package has no airlock-proxy"
+# With share/codesign-team in the tagged source, CI has signed the proxy with
+# that team's Developer ID certificate, so the bytes differ from the rebuild.
+# What must still be the same is the program. code_hash signs a copy of each
+# the same way (ad hoc, fixed name) and reads the code directory hash, which
+# covers every page of the file up to the signature.
+team=$(grep -m1 -E '^[A-Z0-9]{10}$' $tmp/src/share/codesign-team 2>/dev/null) || team=
+code_hash() {   # file
+  cp $1 $tmp/cmp.bin
+  codesign --force -s - --timestamp=none -i airlock-compare $tmp/cmp.bin 2>/dev/null || die "could not prepare $1 for the comparison"
+  codesign -dv --verbose=4 $tmp/cmp.bin 2>&1 | sed -n 's/^CDHash=//p'
+}
+proxy_signed() {   # file in the package, the rebuild of it
+  local got h1 h2
+  codesign --verify --strict $1 2>$tmp/err || die "${1:t}: the signature is not valid: $(<$tmp/err)"
+  got=$(codesign -dv $1 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [[ $got == $team ]] || die "${1:t} is signed by team '${got:-none}', share/codesign-team says $team"
+  codesign --verify --strict -R=notarized --check-notarization $1 2>$tmp/err || die "${1:t} is not notarized by Apple: $(<$tmp/err)"
+  h1=$(code_hash $1) h2=$(code_hash $2)
+  [[ -n $h1 && $h1 == $h2 ]] || die "${1:t}: the signed program is not what this source builds (code hash $h1, rebuilt here $h2)
+  (CI built with $(grep -m1 '^toolchain' proxy/go.mod), here: go version says $(go version))"
+}
 ( cd $pkg && find . -type f ! -name VERSION | sort ) >$tmp/files
 while read -r f; do
   [[ -f $tmp/src/$f ]] || die "package contains a file that is not in the repository: $f"
+  if [[ -n $team && $f == ./libexec/airlock-proxy-* ]]; then proxy_signed $pkg/$f $tmp/src/$f; continue; fi
   cmp -s $pkg/$f $tmp/src/$f || die "package differs from the repository: $f
   (for libexec/airlock-proxy-*: CI built with $(grep -m1 '^toolchain' proxy/go.mod), here: go version says $(go version))"
 done <$tmp/files
-say "$(wc -l <$tmp/files | tr -d ' ') files identical, airlock-proxy rebuilt to the same bytes"
+if [[ -n $team ]]; then say "$(wc -l <$tmp/files | tr -d ' ') files checked: airlock-proxy is signed by team $team, notarized, and the same program as rebuilt here"
+else say "$(wc -l <$tmp/files | tr -d ' ') files identical, airlock-proxy rebuilt to the same bytes"; fi
 
 say "signing (confirm in 1Password)"
 agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"

@@ -17,6 +17,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      team: ${{ steps.team.outputs.team }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,12 +47,88 @@ jobs:
           cache: false
 
       # Pure Go, cross-compiled for both Mac architectures with fixed flags:
-      # scripts/release builds the same again and compares before signing.
+      # scripts/release builds the same again and compares before it signs the package.
       - name: Proxy (test, build)
         run: |
           (cd proxy && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)
           zsh scripts/build-proxy
           ls -la libexec
+
+      # share/codesign-team holds the Apple team whose Developer ID certificate
+      # signs the proxy. Without that file the proxy stays as the Go linker made it.
+      - name: Code signing team
+        id: team
+        run: echo "team=$(grep -m1 -E '^[A-Z0-9]{10}$' share/codesign-team 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxy-unsigned
+          path: libexec/airlock-proxy-*
+
+  # Tags only, and only when a team is named: sign both binaries with the
+  # Developer ID certificate and have Apple notarize them. Nothing is built
+  # here. scripts/release later checks that the signed binaries are the code
+  # the maintainer's own rebuild gives (same code hash), so this job cannot
+  # swap the program without being noticed.
+  sign:
+    needs: build
+    if: github.ref_type == 'tag' && needs.build.outputs.team != ''
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proxy-unsigned
+          path: libexec
+      - name: Sign and notarize
+        env:
+          TEAM: ${{ needs.build.outputs.team }}
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for v in CERT_P12 CERT_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [ -n "${!v}" ] || { echo "::error::share/codesign-team names $TEAM, but the secret for $v is not set (see README, For maintainers)"; exit 1; }
+          done
+          kc=$RUNNER_TEMP/sign.keychain-db; pw=$(openssl rand -hex 16)
+          trap 'security delete-keychain "$kc" 2>/dev/null; rm -f "$RUNNER_TEMP"/cert.p12 "$RUNNER_TEMP"/key.p8' EXIT
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf %s "$CERT_P12" | base64 -D >"$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          id=$(security find-identity -v -p codesigning "$kc" | grep 'Developer ID Application' | grep "($TEAM)" | awk 'NR==1 {print $2}')
+          [ -n "$id" ] || { echo "::error::no Developer ID Application certificate of team $TEAM in MACOS_CERT_P12"; exit 1; }
+          for a in arm64 amd64; do
+            f=libexec/airlock-proxy-$a
+            codesign --force --sign "$id" --keychain "$kc" --options runtime --timestamp --identifier io.8up.airlock-proxy "$f"
+            codesign --verify --strict --verbose=2 "$f"
+            [ "$(codesign -dv "$f" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ]
+          done
+          printf %s "$NOTARY_KEY_P8" >"$RUNNER_TEMP/key.p8"
+          ditto -c -k --keepParent libexec "$RUNNER_TEMP/proxy.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/proxy.zip" --key "$RUNNER_TEMP/key.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m | tee "$RUNNER_TEMP/notary.txt"
+          grep -q 'status: Accepted' "$RUNNER_TEMP/notary.txt" || { echo "::error::Apple did not accept the binaries for notarization"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxy-signed
+          path: libexec/airlock-proxy-*
+
+  package:
+    needs: [build, sign]
+    if: always() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.result == 'success' && 'proxy-signed' || 'proxy-unsigned' }}
+          path: libexec
 
       - name: Version
         id: v
