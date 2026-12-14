@@ -65,14 +65,15 @@ jobs:
           name: proxy-unsigned
           path: libexec/airlock-proxy-*
 
-  # Tags only, and only when a team is named: sign both binaries with the
+  # Tags (and runs started by hand, to try the signing without a release), and
+  # only when a team is named: sign both binaries with the
   # Developer ID certificate and have Apple notarize them. Nothing is built
   # here. scripts/release later checks that the signed binaries are the code
   # the maintainer's own rebuild gives (same code hash), so this job cannot
   # swap the program without being noticed.
   sign:
     needs: build
-    if: github.ref_type == 'tag' && needs.build.outputs.team != ''
+    if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && needs.build.outputs.team != ''
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
