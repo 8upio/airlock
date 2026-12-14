@@ -192,6 +192,10 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   print -r -- $HOME >$HOME/.config/airlock/state/ci-b.rw
   expect "a socket in a folder another client can write to is no longer served" no "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null | grep pong"
   rm -f $HOME/.config/airlock/state/ci-b.rw
+  # the note only grows while the client is mounted: an older session keeps its profile
+  zsh $A share ci-a ngrok >/dev/null 2>&1; inside true >/dev/null 2>&1
+  zsh $A isolate ci-a ngrok >/dev/null 2>&1; inside true >/dev/null 2>&1
+  grep -q '/ngrok' $HOME/.config/airlock/state/ci-a.rw 2>/dev/null && ok "a folder a session could write to stays noted after the tool is isolated again" || bad "a folder a session could write to stays noted after the tool is isolated again: $(tr '\n' ' ' <$HOME/.config/airlock/state/ci-a.rw 2>&1)"
   zsh $A net ci-a socket remove $usock >/dev/null 2>&1
   sleep 2.5
   expect "and taking it off the list closes it for running sessions" no "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null | grep pong"
