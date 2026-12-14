@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// relayRig: short paths (a Unix socket name holds about 100 bytes) in /tmp,
-// which the relay refuses by default, so the test lifts that for its own folder.
+// relayRig: short paths (a Unix socket name holds about 100 bytes) in /tmp.
+// The folder plays your home; its "tmp" a place a workspace can write to.
 type relayRig struct {
 	base, dir, rules string
 	r                *sockRelay
@@ -23,13 +23,13 @@ func newRelayRig(t *testing.T) *relayRig {
 		t.Fatal(err)
 	}
 	base, _ = filepath.EvalSymlinks(base)
-	old := relayUnsafeDirs
-	relayUnsafeDirs = []string{filepath.Join(base, "tmp") + "/"}
+	oldHome, oldUnsafe := relayHome, relayUnsafe
+	relayHome, relayUnsafe = base, []string{filepath.Join(base, "tmp")}
 	rg := &relayRig{base: base, dir: filepath.Join(base, "run"), rules: filepath.Join(base, "network")}
 	os.Mkdir(rg.dir, 0o700)
 	os.Mkdir(filepath.Join(base, "tmp"), 0o700)
 	rg.r = &sockRelay{dir: rg.dir, ls: map[string]*net.UnixListener{}}
-	t.Cleanup(func() { rg.r.closeAll(); relayUnsafeDirs = old; os.RemoveAll(base) })
+	t.Cleanup(func() { rg.r.closeAll(); relayHome, relayUnsafe = oldHome, oldUnsafe; os.RemoveAll(base) })
 	return rg
 }
 
@@ -163,5 +163,46 @@ func TestRelayLeavesOtherFilesAlone(t *testing.T) {
 	rg.r.sync(relayTargets(rg.rules))
 	if b, _ := os.ReadFile(other); string(b) != "mine" {
 		t.Fatal("a file that is no socket was replaced")
+	}
+}
+
+func TestRelayOnlyServesWhereNoWorkspaceCanWrite(t *testing.T) {
+	rg := newRelayRig(t)
+	// outside the home
+	out, err := os.MkdirTemp("/tmp", "alo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ = filepath.EvalSymlinks(out)
+	defer os.RemoveAll(out)
+	outside := filepath.Join(out, "o.sock")
+	echoServer(t, outside)
+	if relayAllowed(outside) == nil {
+		t.Fatal("a socket outside the home counts as allowed")
+	}
+	// the writable folder, spelled in another case
+	inTmp := filepath.Join(rg.base, "tmp", "t.sock")
+	echoServer(t, inTmp)
+	if relayAllowed(filepath.Join(rg.base, "TMP", "t.sock")) == nil {
+		t.Fatal("the writable folder in capitals counts as allowed")
+	}
+	if !under("/Users/Me/Clients/acme/x.sock", "/users/me/clients/") || under("/Users/me/clients2/x", "/Users/me/clients") {
+		t.Fatal("under() is wrong about case or about a name that only starts alike")
+	}
+	// a second name for a socket
+	target := filepath.Join(rg.base, "a.sock")
+	echoServer(t, target)
+	if err := relayAllowed(target); err != nil {
+		t.Fatalf("a plain socket in the home is refused: %v", err)
+	}
+	if err := os.Link(target, filepath.Join(rg.base, "b.sock")); err == nil {
+		if relayAllowed(target) == nil || relayAllowed(filepath.Join(rg.base, "b.sock")) == nil {
+			t.Fatal("a socket with a second name counts as allowed")
+		}
+	}
+	// without a home nothing is served
+	relayHome = ""
+	if relayAllowed(target) == nil {
+		t.Fatal("served without knowing the home")
 	}
 }

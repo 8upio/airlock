@@ -11,9 +11,9 @@ package main
 // It reads the list again every second.
 //
 // It forwards to exactly the listed paths, and only when no link is involved
-// and the path lies where a workspace cannot write: a session that started
-// before the socket was listed has no rule yet that keeps it from planting a
-// link under that name in /tmp. Such sockets work from the next start on.
+// and the path lies where no workspace can write (see relayHome): a session
+// that started before the socket was listed has no rule yet that keeps it from
+// planting a link under that name. Other sockets work from the next start on.
 
 import (
 	"bufio"
@@ -32,8 +32,27 @@ import (
 	"time"
 )
 
-// places every workspace can write to; a variable so that tests can use a temp dir
-var relayUnsafeDirs = []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/var/folders/", "/private/var/folders/"}
+// Where a listed socket may lie to be served to running sessions. A workspace
+// can write wherever you can outside /Users and /Volumes (the profile allows by
+// default), so the rule is positive: under your real home (relayHome), and
+// there not under a folder a workspace can write to (relayUnsafe: the client
+// volumes, airlock's own state, tools this client shares read-write). Anywhere
+// a session can write it could swap the listed name for a link, or hard-link
+// another socket under it, between our check and our connect. Where it cannot
+// write, neither the name nor a folder above it can change under us.
+// Compared without case: the usual macOS volume does not tell /TMP from /tmp.
+var relayHome = ""
+var relayUnsafe []string
+
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+func under(path, dir string) bool {
+	path, dir = strings.ToLower(path), strings.ToLower(strings.TrimRight(dir, "/"))
+	return dir != "" && (path == dir || strings.HasPrefix(path, dir+"/"))
+}
 
 var relayPathOK = regexp.MustCompile(`^/[A-Za-z0-9._/@:+-]+$`)
 
@@ -68,17 +87,20 @@ func relayAllowed(target string) error {
 	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return fmt.Errorf("not a plain absolute path")
 	}
-	for _, d := range relayUnsafeDirs {
-		if strings.HasPrefix(target, d) {
-			return fmt.Errorf("in a folder every workspace can write to: reachable from the next start on")
-		}
-	}
 	real, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		return err
 	}
-	if real != target {
+	if !strings.EqualFold(real, target) {
 		return fmt.Errorf("a link is on the way (real path %s): list the real path", real)
+	}
+	if relayHome == "" || !under(real, relayHome) || strings.EqualFold(real, relayHome) {
+		return fmt.Errorf("outside your home, where a workspace can write: reachable from the next start on")
+	}
+	for _, d := range relayUnsafe {
+		if under(real, d) {
+			return fmt.Errorf("in a folder a workspace can write to (%s): reachable from the next start on", d)
+		}
 	}
 	st, err := os.Lstat(target)
 	if err != nil {
@@ -86,6 +108,9 @@ func relayAllowed(target string) error {
 	}
 	if st.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("not a socket")
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Nlink > 1 {
+		return fmt.Errorf("has a second name (hard link)")
 	}
 	return nil
 }
@@ -185,8 +210,16 @@ func cmdRelay(args []string) error {
 	rules := fs.String("rules", "", "the client's network file")
 	dir := fs.String("dir", "", "where the sockets are offered: <client>/.airlock/run")
 	pidfile := fs.String("pidfile", "", "written at the start, removed at the end")
+	home := fs.String("home", "", "your real home, resolved: only sockets below it are served")
+	var unsafe listFlag
+	fs.Var(&unsafe, "unsafe", "a folder a workspace can write to (repeatable)")
+	check := fs.String("check", "", "only say whether this path would be served, and why not")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	relayHome, relayUnsafe = *home, unsafe
+	if *check != "" {
+		return relayAllowed(*check)
 	}
 	if *rules == "" || *dir == "" {
 		return fmt.Errorf("relay needs --rules and --dir")

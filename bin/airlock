@@ -1107,7 +1107,20 @@ relay_start() {   # client
   [[ -n $bin && -d $a ]] || return 0
   [[ -n $(relay_pid $1) ]] && return 0
   mkdir -p "$a/run" "$STATE_DIR"
-  ( cd / && exec "$bin" relay --rules "$a/network" --dir "$a/run" --pidfile "$STATE_DIR/$1.relay.pid" ) &>/dev/null </dev/null &!
+  ( cd / && exec "$bin" relay --rules "$a/network" --dir "$a/run" --pidfile "$STATE_DIR/$1.relay.pid" ${(f)"$(relay_where $1)"} ) &>/dev/null </dev/null &!
+  return 0
+}
+# Where the relay may find a socket: below your real home, and there not where
+# a workspace can write (client volumes, images, airlock's state, tools this
+# client shares read-write). One option per line.
+relay_where() {   # client
+  local t rel
+  print -rl -- --home ${HOME:A} --unsafe ${AIRLOCK_MOUNTS:A} --unsafe ${AIRLOCK_VAULTS:A} --unsafe ${STATE_DIR:h:A}
+  load_ws $1
+  for t in $TOOL_NAMES; do
+    [[ $(tool_mode $t) == shared ]] || continue
+    for rel in ${(f)"$(tool_paths $t)"}; do [[ -n $rel ]] && print -rl -- --unsafe ${HOME:A}/$rel; done
+  done
   return 0
 }
 relay_stop() {   # client
@@ -1267,8 +1280,8 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
       elif is_mounted $n && [[ -n $(proxy_bin) ]]; then
         relay_start $n
         for x in "$@"; do
-          if [[ ${x:A} != $x || $x == (/tmp|/private/tmp|/var/tmp|/private/var/tmp|/var/folders|/private/var/folders)/* ]]; then
-            info "$x: from the next airlock shell on, or 'airlock reload' (a link is on the way, or the folder is writable for every workspace)"
+          if ! r=$("$bin" relay --rules /dev/null --dir / --check "$x" ${(f)"$(relay_where $n)"} 2>&1); then
+            info "$x: from the next airlock shell on, or 'airlock reload' (not for running shells: ${r#airlock-proxy: })"
           else
             info "$x: reachable in running shells of $n at once, as $a/run/${x:t}"
             [[ ${x:t} == docker.sock ]] && info "docker finds it there by itself (DOCKER_HOST is set in shells of $n started from now on; in older ones: export DOCKER_HOST=unix://$a/run/docker.sock)"
@@ -1646,6 +1659,8 @@ set_mode() {   # client mode tool...
   done
   save_ws $n
   control_trust $n
+  # the relay was told at its start which folders this client can write to
+  if is_mounted $n; then relay_stop $n; relay_start $n; fi
   ensure_layout $n
   info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it"
 }
