@@ -134,12 +134,12 @@ A small native app shows in the menu bar what is decrypted right now:
 Its menu lists the open workspaces with today's hours (open a terminal, hours today, close), the closed ones (click to open) and **Lock all** (`airlock close --all`). If something cannot be closed because a program still uses the volume, a notification says so; force it in a terminal with `airlock close -f`. It refreshes every 30 seconds, when you open the menu, and at once when a volume is mounted or unmounted.
 
 ```
-airlock menubar install     # build it on this Mac, put it in ~/Applications, start it now and at login
+airlock menubar on          # start it now and at every login
 airlock menubar status
-airlock menubar uninstall
+airlock menubar off
 ```
 
-`install` compiles the Swift source in `menubar/` with the Command Line Tools (`xcode-select --install` if they are missing). A build made on your own Mac carries no quarantine flag, so it needs no download signature. After `airlock update`, run `airlock menubar install` again to rebuild it.
+The app ships with every release, signed with airlock's Developer ID and notarized by Apple, like `airlock-proxy`; nothing needs to be built or installed besides airlock. It runs from the installed version, so after `airlock update` it is restarted with the new one. In a git checkout, `airlock menubar on` builds it first with the Xcode or Command Line Tools on your Mac.
 
 The app only calls the airlock CLI: `airlock list --porcelain` (also there for your own scripts: `client TAB open|closed TAB minutes today`), `open`, `close`, `time`.
 

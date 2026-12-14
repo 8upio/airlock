@@ -72,15 +72,44 @@ proxy_signed() {   # file in the package, the rebuild of it
   [[ -n $h1 && $h1 == $h2 ]] || die "${1:t}: the signed program is not what this source builds (code hash $h1, rebuilt here $h2)
   (CI built with $(grep -m1 '^toolchain' proxy/go.mod), here: go version says $(go version))"
 }
-( cd $pkg && find . -type f ! -name VERSION | sort ) >$tmp/files
+# The menu bar app is built too, with the Xcode named in menubar/xcode (Swift
+# gives the same program for the same source with the same Xcode). Compared the
+# same way: the bundle holds exactly the files of the rebuild, Info.plist is the
+# same bytes, each architecture of the program the same code.
+want_xcode=$(<$tmp/src/menubar/xcode)
+say "rebuilding the menu bar app from $tag (Xcode $want_xcode)"
+zsh $tmp/src/menubar/build.zsh --pinned $tmp/src/libexec >/dev/null 2>$tmp/err \
+  || die "could not build the menu bar app from $tag: $(<$tmp/err)
+  Install Xcode $want_xcode next to your own (xcodes, or developer.apple.com/download/all), named /Applications/Xcode*.app."
+app=$pkg/libexec/airlock.app own=$tmp/src/libexec/airlock.app
+[[ -d $app && ! -L $app ]] || die "the package has no menu bar app"
+[[ "$(cd $app && find . | sort)" == "$(cd $own && find . | sort)" ]] || die "the menu bar app in the package holds other files than the rebuild:
+$(diff <(cd $app && find . | sort) <(cd $own && find . | sort))"
+cmp -s $app/Contents/Info.plist $own/Contents/Info.plist || die "the Info.plist of the menu bar app differs from the rebuild"
+for arch in arm64 x86_64; do
+  lipo -thin $arch -output $tmp/app-$arch $app/Contents/MacOS/airlock-menubar || die "the menu bar app has no $arch part"
+  lipo -thin $arch -output $tmp/own-$arch $own/Contents/MacOS/airlock-menubar
+  h1=$(code_hash $tmp/app-$arch) h2=$(code_hash $tmp/own-$arch)
+  [[ -n $h1 && $h1 == $h2 ]] || die "menu bar app ($arch): the program is not what this source builds with Xcode $want_xcode (code hash $h1, rebuilt here $h2)"
+done
+if [[ -n $team ]]; then
+  codesign --verify --strict --deep $app 2>$tmp/err || die "airlock.app: the signature is not valid: $(<$tmp/err)"
+  got=$(codesign -dv $app 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [[ $got == $team ]] || die "airlock.app is signed by team '${got:-none}', share/codesign-team says $team"
+  codesign --verify --strict -R=notarized --check-notarization $app 2>$tmp/err || die "airlock.app is not notarized by Apple: $(<$tmp/err)"
+else
+  codesign --verify --strict $app 2>$tmp/err || die "airlock.app: the ad hoc signature is not valid: $(<$tmp/err)"
+fi
+
+( cd $pkg && find . -type f ! -name VERSION ! -path './libexec/airlock.app/*' | sort ) >$tmp/files
 while read -r f; do
   [[ -f $tmp/src/$f ]] || die "package contains a file that is not in the repository: $f"
   if [[ -n $team && $f == ./libexec/airlock-proxy-* ]]; then proxy_signed $pkg/$f $tmp/src/$f; continue; fi
   cmp -s $pkg/$f $tmp/src/$f || die "package differs from the repository: $f
   (for libexec/airlock-proxy-*: CI built with $(grep -m1 '^toolchain' proxy/go.mod), here: go version says $(go version))"
 done <$tmp/files
-if [[ -n $team ]]; then say "$(wc -l <$tmp/files | tr -d ' ') files checked: airlock-proxy is signed by team $team, notarized, and the same program as rebuilt here"
-else say "$(wc -l <$tmp/files | tr -d ' ') files identical, airlock-proxy rebuilt to the same bytes"; fi
+if [[ -n $team ]]; then say "$(wc -l <$tmp/files | tr -d ' ') files checked: airlock-proxy and the menu bar app are signed by team $team, notarized, and the same programs as rebuilt here"
+else say "$(wc -l <$tmp/files | tr -d ' ') files identical, airlock-proxy rebuilt to the same bytes, the menu bar app to the same code"; fi
 
 say "signing (confirm in 1Password)"
 agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
