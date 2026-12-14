@@ -36,7 +36,7 @@ cleanup() {
   zsh $A close -f -a &>/dev/null
   local n
   for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
-  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N) "$HOME/.config/airlock/state"/ci-[abc].rw*(N) "$HOME/.config/airlock/state"/ci-[abc].relay.pid(N)
+  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N) "$HOME/.config/airlock/state"/ci-[abc].rw*(N) "$HOME/.config/airlock/state"/ci-[abc].relay.pid(N) "$HOME/.config/airlock/state"/ci-[abc].backup(N)
   rm -rf -- "$HOME/airlock-ci-outside"
   kill ${usock_pid:-} ${tsock_pid:-} 2>/dev/null
   rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock /private/tmp/airlock-ci-link.sock /private/tmp/airlock-ci-x.sock "$HOME/airlock-ci-secret.txt"
@@ -479,6 +479,24 @@ else
   [[ -n $prof && $prof != *'remote ip'* ]] && ok "mode off removes the network rules from the profile" || bad "mode off removes the network rules from the profile"
 fi
 kill $web_pid 2>/dev/null; rm -rf $web $weblog
+
+print "== backup into a password manager that is not in AIRLOCK_SECRETS"
+# a stand-in for the 1Password CLI: accepts an item on stdin, knows no items
+fop=$(mktemp -d)
+print -r -- '#!/bin/sh
+case "$1 $2" in "item create") cat >/dev/null ;; "item get") exit 1 ;; esac
+exit 0' >$fop/op; chmod +x $fop/op
+out=$(zsh $A doctor 2>&1)
+[[ $out == *"only in this Mac's keychain for:"*ci-a* ]] && ok "doctor names a client whose password is only in the keychain" || bad "doctor names a client whose password is only in the keychain"
+PATH=$fop:$PATH zsh $A secret ci-a backup op >/dev/null 2>&1 </dev/null
+out=$(zsh $A doctor 2>&1)
+if [[ $out == *"only in this Mac's keychain for:"* && ${out#*only in this Mac\'s keychain for:} != *ci-b* ]]; then bad "doctor still names the other clients"
+elif [[ ${${(M)${(f)out}:#*only in this Mac*}[1]} == *ci-a* ]]; then bad "doctor counts a backup made with 'secret <client> backup op'"
+else ok "doctor counts a backup made with 'secret <client> backup op'"; fi
+rm -rf $fop
+# no client has a secrets.env here: doctor must not wait for input
+T 30 env AIRLOCK_MOUNTS=$(mktemp -d) zsh $A doctor >/dev/null 2>&1; rc=$?
+(( rc != 142 )) && ok "doctor finishes when no client has a secrets.env" || bad "doctor finishes when no client has a secrets.env (it waited for input)"
 
 print "== recovery file"
 rec=$(mktemp -u).enc

@@ -187,7 +187,15 @@ has_backup() {   # name
     [[ $st == keychain ]] && continue
     [[ -n $(store_read $st "$1") ]] && return 0
   done
+  # a copy made with `airlock secret … backup <store>` into a store that is not
+  # in AIRLOCK_SECRETS: noted when it was written, not asked for again here
+  # (asking a password manager can mean a prompt)
+  [[ -s $STATE_DIR/$1.backup ]] && return 0
   [[ -r $RECOVERY_STATE ]] && grep -qx -- "$1" "$RECOVERY_STATE"
+}
+backup_note() {   # name store
+  mkdir -p "$STATE_DIR"
+  grep -qsx -- "$2" "$STATE_DIR/$1.backup" || print -r -- "$2" >>"$STATE_DIR/$1.backup"
 }
 
 ask_pass() {   # prompt var -> reads a passphrase twice
@@ -217,11 +225,11 @@ cmd_secret() {   # client|--all show|backup [store]|restore  ·  export|import <
       (( ${#to} )) || die "no password manager configured. Use: airlock secret --all backup bw|op, or airlock secret export <file>"
       for n in $names; do
         pw=$(secret_read $n)
-        for st in $to; do store_write $st $n "$pw" && info "$n: saved in $st (item airlock-$n)"; done
+        for st in $to; do store_write $st $n "$pw" && { backup_note $n $st; info "$n: saved in $st (item airlock-$n)" }; done
       done
       for st in $to; do
         [[ " ${(f)$(secret_stores)} " == *" $st "* ]] || \
-          info "tip: add $st to AIRLOCK_SECRETS (e.g. AIRLOCK_SECRETS=\"keychain $st\") so new workspaces are saved there too and doctor counts it"
+          info "tip: add $st to AIRLOCK_SECRETS (e.g. AIRLOCK_SECRETS=\"keychain $st\") so new workspaces are saved there too"
       done ;;
     restore)
       for n in $names; do
@@ -1705,7 +1713,7 @@ cmd_doctor() {
   for t in hdiutil sandbox-exec security openssl osascript ssh-keygen; do
     command -v $t >/dev/null && print "✓ $t" || { print "✗ $t"; ok=0 }
   done
-  if [[ $AIRLOCK_SECRETS == op ]] || grep -qs 'op://' "$AIRLOCK_MOUNTS"/*/.airlock/secrets.env(N); then
+  if [[ $AIRLOCK_SECRETS == op ]] || grep -qs 'op://' /dev/null "$AIRLOCK_MOUNTS"/*/.airlock/secrets.env(N); then   # /dev/null: without a file grep would wait for input
     command -v op >/dev/null && print "✓ op (1Password CLI)" || { print "✗ op (1Password CLI)"; ok=0 }
   fi
   print "vaults:   $AIRLOCK_VAULTS"
