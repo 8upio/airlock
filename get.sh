@@ -21,7 +21,7 @@ prefix=${AIRLOCK_PREFIX:-$HOME/.local/share/airlock}
 bindir=${AIRLOCK_BIN_DIR:-$HOME/.local/bin}
 
 # Public half of the release signing key (set by scripts/set-release-key).
-RELEASE_KEY=""
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM82xMGij/TKQ7IhXnx4MwEdnK8h1ypxfJCTpWeP+6Oh"
 
 say()  { print -r -- "airlock: $*" }
 die()  { print -ru2 -- "airlock: $*"; exit 1 }
