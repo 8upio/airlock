@@ -125,7 +125,7 @@ func relayAllowed(target string) error {
 	}
 	for _, d := range relayUnsafeNow() {
 		if under(real, d) {
-			return fmt.Errorf("in a folder a workspace can write to (%s): reachable from the next start on", d)
+			return fmt.Errorf("in a folder a workspace can or could write to (%s): reachable from the next start on", d)
 		}
 	}
 	st, err := os.Lstat(target)

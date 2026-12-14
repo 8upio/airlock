@@ -297,7 +297,6 @@ do_unmount() {
     exit 1
   fi
   rmdir "$(mount_of $name)" 2>/dev/null || true
-  rm -f "$STATE_DIR/$name.rw"     # no session left that could write anywhere
   net_stop $name
   info "closed $name"
 }
@@ -1133,9 +1132,12 @@ rw_note() {   # client
     done
   done
   mkdir -p "$STATE_DIR"
-  # Only ever more while the client is mounted: an older session keeps the
-  # profile it started with, whatever the tool modes say now. do_unmount, after
-  # which no session is left, clears the note.
+  # Only ever more: an older session keeps the profile it started with, whatever
+  # the tool modes say now, and a process of it can outlive even the unmount
+  # (forced, or sitting in /tmp). Nothing tells when the last one is gone, so the
+  # note is never shortened by airlock. The price is small: a socket in a folder
+  # that was once shared read-write opens with the next start, not at once.
+  # To clear it by hand when no shell of the client is left: rm <state>/<client>.rw
   [[ -f $STATE_DIR/$1.rw && ! -L $STATE_DIR/$1.rw ]] && out+=(${(f)"$(<"$STATE_DIR/$1.rw")"})
   out=(${(M)out:#/*})
   print -rl -- ${(u)out} >"$STATE_DIR/$1.rw.new.$$"
