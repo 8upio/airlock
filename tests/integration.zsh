@@ -202,6 +202,14 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   zsh $A net ci-a socket /tmp/airlock-ci.sock >/dev/null 2>&1; sleep 2.5
   [[ ! -e $ra/.airlock/run/airlock-ci.sock ]] && ok "a socket in /tmp is not offered live (a session could have planted a link there)" || bad "a socket in /tmp is not offered live"
   zsh $A net ci-a socket remove /tmp/airlock-ci.sock >/dev/null 2>&1
+  # Docker's socket listed in a place the relay does not serve: the next shell is
+  # pointed at the real path, which its own profile opens, not at an offer that never comes
+  mkdir -p /private/tmp/airlock-ci-d
+  zsh $A net ci-a socket /tmp/airlock-ci-d/docker.sock >/dev/null 2>&1
+  expect "docker is pointed at the listed socket itself when the relay does not serve it" yes "[ \"\$DOCKER_HOST\" = unix:///tmp/airlock-ci-d/docker.sock ]"
+  zsh $A net ci-a socket remove /tmp/airlock-ci-d/docker.sock >/dev/null 2>&1
+  rm -rf /private/tmp/airlock-ci-d
+  expect "and back at the offer once it is no longer listed" yes "[ \"\$DOCKER_HOST\" = unix://$ra/.airlock/run/docker.sock ]"
 else
   xfail "F8: Unix sockets not checked, the test sockets did not answer outside either"
 fi

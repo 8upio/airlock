@@ -1122,6 +1122,19 @@ relay_start() {   # client
 # a workspace can write: client volumes, images, airlock's state, and the tool
 # folders any client shares read-write (rw_note, one file per client, read by
 # the relay for every decision). One option per line.
+docker_host() {   # client -> where docker finds its socket in a shell that starts now
+  local a=$(mount_of $1)/.airlock bin=$(proxy_bin) x
+  for x in ${(f)"$(net_sockets $1)"}; do
+    [[ ${x:t} == docker.sock ]] || continue
+    # Listed, but where the relay does not serve (a folder some workspace can
+    # write to): nothing will ever appear under .airlock/run. The profile of
+    # this start opens the listed path itself, so point docker there.
+    if [[ -z $bin ]] || ! "$bin" relay --rules /dev/null --dir / --check "$x" ${(f)"$(relay_where)"} &>/dev/null; then
+      print -r -- "unix://$x"; return 0
+    fi
+  done
+  print -r -- "unix://$a/run/docker.sock"
+}
 relay_where() {
   print -rl -- --home ${HOME:A} --unsafe ${AIRLOCK_MOUNTS:A} --unsafe ${AIRLOCK_VAULTS:A} --unsafe ${STATE_DIR:h:A} --unsafe-dir "$STATE_DIR"
 }
@@ -1310,6 +1323,7 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
         for x in "$@"; do
           if ! r=$("$bin" relay --rules /dev/null --dir / --check "$x" ${(f)"$(relay_where)"} 2>&1); then
             info "$x: from the next airlock shell on, or 'airlock reload' (not for running shells: ${r#airlock-proxy: })"
+            [[ ${x:t} == docker.sock ]] && info "docker is pointed at it in shells of $n started from now on"
           else
             info "$x: reachable in running shells of $n at once, as $a/run/${x:t}"
             [[ ${x:t} == docker.sock ]] && info "docker finds it there by itself (DOCKER_HOST is set in shells of $n started from now on; in older ones: export DOCKER_HOST=unix://$a/run/docker.sock)"
@@ -1439,7 +1453,7 @@ sandbox_exec() {   # name cmd...
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
   # Docker: where the relay offers the socket once you list it (airlock net <client>
   # socket <path>), so that a shell that is already running gets it without a restart
-  [[ $(tool_mode docker) == isolated && -z ${DOCKER_HOST:-} ]] && env+=(DOCKER_HOST=unix://$a/run/docker.sock)
+  [[ $(tool_mode docker) == isolated && -z ${DOCKER_HOST:-} ]] && env+=(DOCKER_HOST=$(docker_host $name))
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
   [[ $(tool_mode ssh) == isolated ]] && env+=(GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'" SSH_AUTH_SOCK=)
 
