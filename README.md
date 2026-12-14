@@ -37,17 +37,16 @@ On a normal Mac, everything you start runs as you: the code of client A, and the
 curl -fsSL https://github.com/8upio/airlock/releases/latest/download/get.sh | zsh
 airlock doctor            # checks the setup
 
-airlock new acme          # encrypted volume, password in Keychain or 1Password
+airlock new acme          # encrypted volume, password in Keychain or 1Password, then a few questions:
+                          #   git name and email, SSH key to the clipboard, gh and Claude Code login
 airlock open acme         # mount it, open a sandboxed terminal window in ~/clients/acme
-airlock key acme          # show + copy the client's SSH key, add it at the client's git host
 ```
 
 Then, in the new window (the prompt starts with `[airlock:acme]`):
 
 ```zsh
-gh auth login             # each login stays in this client
 airlock clone owner/repo  # into repos/, scanned for files that run code by themselves
-claude                    # own Claude Code login per client
+claude                    # logged in to this client's account only
 ```
 
 At the end of the day:

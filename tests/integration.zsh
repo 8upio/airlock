@@ -84,6 +84,18 @@ expect "git config --global is writable"        yes "git config --global user.na
 expect "ssh key of the client exists"           yes "test -r $ra/.airlock/ssh/id_ed25519.pub"
 expect "system tools run (ls, awk, curl -V)"    yes "ls / >/dev/null && awk 'BEGIN{exit 0}' && curl -V >/dev/null"
 
+print "== airlock setup"
+gsum=$(shasum $HOME/.gitconfig 2>/dev/null)
+out=$(printf 'Jane Doe\njane@acme.example\nn\nn\nn\n' | T 120 zsh $A setup ci-a 2>&1) && ok "airlock setup runs from answers on stdin" || bad "airlock setup runs from answers on stdin (${${out//$'\n'/ }[1,300]})"
+expect "setup writes the git name into the workspace"   yes "[ \"\$(git config --global user.name)\" = 'Jane Doe' ]"
+expect "setup writes the git email into the workspace"  yes "[ \"\$(git config --global user.email)\" = jane@acme.example ]"
+grep -q 'jane@acme.example' $ra/.airlock/gitconfig && ok "the identity lands in the client's gitconfig" || bad "the identity lands in the client's gitconfig"
+[[ $(shasum $HOME/.gitconfig 2>/dev/null) == "$gsum" ]] && ok "setup leaves your own ~/.gitconfig alone" || bad "setup leaves your own ~/.gitconfig alone"
+out=$(printf 'Jane Doe\nnot-an-email\n' | T 120 zsh $A setup ci-a 2>&1) && bad "setup refuses a malformed email" || ok "setup refuses a malformed email"
+expect "a refused answer changes nothing"               yes "[ \"\$(git config --global user.email)\" = jane@acme.example ]"
+out=$(print -n | T 120 zsh $A setup ci-a 2>&1) && ok "setup with no answers keeps everything" || bad "setup with no answers keeps everything (${${out//$'\n'/ }[1,300]})"
+expect "the identity is still there after an empty setup" yes "[ \"\$(git config --global user.name)\" = 'Jane Doe' ]"
+
 print "== goal 1: nothing of your home or other clients"
 expect "real home file is unreadable"           no  "cat $HOME/airlock-ci-secret.txt"
 expect "~/.ssh is unreadable"                   no  "cat $HOME/.ssh/airlock-ci-key"
