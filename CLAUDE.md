@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-airlock is a macOS-only zsh CLI: one encrypted APFS sparsebundle per client, mounted at `~/clients/<client>`, with every shell started inside a generated Seatbelt (`sandbox-exec`) profile so the client's processes (Claude Code included) cannot see other clients or the real `$HOME`. README.md is the user documentation; docs/ROADMAP.md lists planned work; docs/SECURITY-PLAN.md holds the threat model, the findings (F1, F2, …) and the staged hardening plan. Security changes should reference the finding they address.
+airlock is a macOS-only zsh CLI: one encrypted APFS sparsebundle per client, mounted at `~/clients/<client>`, with every shell started inside a generated Seatbelt (`sandbox-exec`) profile so the client's processes (Claude Code included) cannot see other clients or the real `$HOME`. README.md is the user documentation's entry point, with the guides in docs/ (usage.md, network.md, backup.md, how-it-works.md, releasing.md); docs/ROADMAP.md lists planned work; docs/SECURITY-PLAN.md holds the threat model, the findings (F1, F2, …) and the staged hardening plan. Security changes should reference the finding they address.
 
 Everything is plain zsh with no dependencies, except `airlock-proxy` (`proxy/`, Go, standard library only), which `scripts/build-proxy` compiles into `libexec/`. Only network control (`airlock net`) needs it.
 
@@ -81,7 +81,7 @@ zsh tests/integration.zsh
 
 - Host CLI: add `cmd_<name>` and a case in `main`; the help text is the header comment of `bin/airlock` (`usage` prints lines 2–24 with `sed`, so keep the header within that range or adjust `usage`).
 - In-workspace command: `share/workspace.zsh`.
-- Update `share/completions/_airlock` and the README.
+- Update `share/completions/_airlock` and the user docs (README.md, docs/usage.md or docs/network.md).
 - Sandbox or isolation changes: add an `expect` line to `tests/integration.zsh`.
 - New config variables: default them near the top of `bin/airlock` (`: ${VAR:=...}`) and document them in `config.example`. Values needed inside the sandbox must be passed through the `env` list in `sandbox_exec`.
 
