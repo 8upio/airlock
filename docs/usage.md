@@ -64,7 +64,7 @@ Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `upd
 
 ### Start banner
 
-Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. From 90 % usage on, the banner and `airlock status` warn that the volume is nearly full: a full volume makes tools fail in ways that do not mention the disk (Claude Code cannot save its login, builds stop). Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
+Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. In network mode `log` it also says when enough hosts have been recorded to build the list ([from log to enforce](network.md#modes)). From 90 % usage on, the banner and `airlock status` warn that the volume is nearly full: a full volume makes tools fail in ways that do not mention the disk (Claude Code cannot save its login, builds stop). Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
 
 ### Claude Code knows where it is
 

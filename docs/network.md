@@ -19,6 +19,14 @@ airlock net acme mode enforce  # from now on only listed hosts
 | `ask` | waits up to 30 s for your decision: always, this session, deny | building the list while you work |
 | `enforce` | refused, recorded | normal operation |
 
+**From log to enforce.** Mode `log` is meant for the first days, not to stay. Once 10 hosts that are not on the list have been recorded, or the log is 3 days old, the start banner and `airlock net` inside the workspace say so, with the count and the next step:
+
+```
+log mode: 14 unlisted hosts recorded in 4 days. Lock down, outside the sandbox: airlock net acme learn, then airlock net acme mode enforce
+```
+
+Hosts you have listed or denied since then, and those in the defaults, are not counted; once `learn` has gone through all of them, the note is gone.
+
 **Mode ask.** `airlock open` opens a second window with `airlock net <client> watch`, where waiting connections are listed and you answer with one key. If no watch window is open, a macOS dialog asks instead (`AIRLOCK_NET_DIALOG=0` turns that off). The question never appears inside the workspace, where the agent could answer it.
 
 **For every client.** `share/network.defaults` lists GitHub, the Claude API and the usual package registries. To change it, copy it to `~/.config/airlock/network.defaults`. `AIRLOCK_NET=log` in the config sets the mode for clients that have none of their own.
