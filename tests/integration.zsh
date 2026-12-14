@@ -293,7 +293,8 @@ zsh $A isolate ci-a clipboard >/dev/null 2>&1
 
 print "== release signature"
 sg=$(mktemp -d); cp -R ${A:h:h} $sg/repo
-ssh-keygen -q -t ed25519 -N '' -f $sg/k && cut -d' ' -f1,2 $sg/k.pub >>$sg/repo/share/release-key.pub
+# the copy gets a key of its own in place of the real release key (airlock takes the first key in the file)
+ssh-keygen -q -t ed25519 -N '' -f $sg/k && cut -d' ' -f1,2 $sg/k.pub >$sg/repo/share/release-key.pub
 print payload >$sg/a.tar.gz; ssh-keygen -q -Y sign -f $sg/k -n airlock-release $sg/a.tar.gz 2>/dev/null
 zsh $sg/repo/bin/airlock verify $sg/a.tar.gz $sg/a.tar.gz.sig >/dev/null 2>&1 && ok "a release signed with the release key verifies" || bad "a release signed with the release key verifies"
 print tampered >>$sg/a.tar.gz
