@@ -42,7 +42,7 @@ curl -fsSL https://github.com/8upio/airlock/releases/latest/download/get.sh | zs
 airlock doctor
 ```
 
-Installs the latest release to `~/.local/share/airlock/<version>`, links `~/.local/bin/airlock` and copies an example config to `~/.config/airlock/config` if there is none. Run the same line again to update. A specific version: `AIRLOCK_VERSION=v0.9.0` in front of `zsh`. The download is checked against the release's SHA-256.
+Installs the latest release to `~/.local/share/airlock/<version>`, links `~/.local/bin/airlock` and copies an example config to `~/.config/airlock/config` if there is none. Run the same line again to update. A specific version: `AIRLOCK_VERSION=v1.0.0` in front of `zsh`. The download is checked against the release's SHA-256.
 
 From a checkout instead (for hacking on airlock): `git clone git@github.com:8upio/airlock.git && airlock/install.sh`. With Go installed this also builds `airlock-proxy`, which only [network control](#network-control) needs.
 
