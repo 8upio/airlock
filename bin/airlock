@@ -305,7 +305,9 @@ do_unmount() {
 busy_report() {   # name
   local name=$1 mnt=$(mount_of $1) line pid= fd= acc= f comm label what
   local -A files=() writes=() cwd=() sample=()
-  for line in ${(f)"$(lsof -F pfan 2>/dev/null || true)"}; do
+  # asked for the mount point, lsof lists only that file system: half a second
+  # where a listing of everything took half a minute (and names nothing on the network)
+  for line in ${(f)"$(lsof -n -P -F pfan -- "$mnt" 2>/dev/null || true)"}; do
     case $line in
       p*) pid=${line#p} ;;
       f*) fd=${line#f} acc= ;;
