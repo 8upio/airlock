@@ -61,6 +61,53 @@ _al_space() {   # the largest folders of this workspace: caches, home, repos
   print "Your disk gets the room back only after, in a normal terminal: airlock close $AIRLOCK && airlock compact $AIRLOCK"
 }
 
+_al_mode() {   # tool -> its mode in this workspace (snapshot taken outside at the start), empty when unknown
+  local m=$(sed -n 's/^modes=//p' $AIRLOCK_ROOT/.airlock/zsh/status 2>/dev/null)
+  m=" $m "; [[ $m == *" $1:"* ]] || return 0
+  m=${m#* $1:}; print -r -- ${m%% *}
+}
+
+# The state of this workspace in plain words: what is closed, what is open, and
+# which command of the user (outside) changes it. Read-only: it changes nothing.
+# 'airlock info' prints it; .airlock/bin/claude hands it to Claude Code.
+_al_info() {
+  local c=$AIRLOCK root=$AIRLOCK_ROOT t
+  local -a l=(${=$(df -h $root 2>/dev/null | tail -1)})
+  local -a socks=(${(f)"$(awk '{ sub(/#.*/, "") } $1 == "socket" && NF == 2 { print $2 }' $root/.airlock/network 2>/dev/null)"})
+  local -a extra=(${(f)"$(grep -vE '^[[:space:]]*(#|$)' $root/.airlock/allow-read 2>/dev/null)"})
+  local iso=$(sed -n 's/^isolated=//p' $root/.airlock/zsh/status 2>/dev/null) shr=$(sed -n 's/^shared=//p' $root/.airlock/zsh/status 2>/dev/null)
+  print -r -- "You are running inside an airlock workspace for the client \"$c\": a macOS sandbox around one encrypted volume. The user works for several clients and keeps them apart this way."
+  print -r -- "Workspace: $root (repos in $root/repos). HOME is $HOME, a home of this client's own, not the user's real one."
+  print -r -- ""
+  print -r -- "You cannot change what is closed, and you must not look for a way around it. The commands marked OUTSIDE only work in a normal terminal outside the workspace: the user has to run them, and they take effect in the next airlock shell. When something fails for one of the reasons below, tell the user the exact command and what it opens up."
+  print -r -- ""
+  print -r -- "- Files outside the workspace cannot be read (\"Operation not permitted\"): the user's real home, other clients, other volumes.${extra:+ Readable in addition: ${(j:, :)extra}.} For one more folder, read-only, the user adds its path to $root/.airlock/allow-read (OUTSIDE)."
+  if [[ $(_al_mode clipboard) == shared* ]]; then
+    print -r -- "- Clipboard: open in both directions (pbcopy, pbpaste)."
+  else
+    print -r -- "- Clipboard: closed, pbcopy and pbpaste fail. OUTSIDE: airlock share $c clipboard. That opens both directions: the workspace can then read whatever the user copies, passwords included. Say so."
+  fi
+  print -r -- "- Unix sockets outside the workspace are closed: Docker (\"Cannot connect to the Docker daemon\", \"permission denied\"), password-manager and gpg agents, a database or tmux server of the Mac. Open now: ${${(j:, :)socks}:-none}. OUTSIDE: airlock net $c socket <path>, for Docker usually $AIRLOCK_REAL_HOME/.docker/run/docker.sock. With the Docker socket a container can mount folders of the Mac, which leads out of this sandbox. Say so."
+  case ${AIRLOCK_NET:-off} in
+    off)     print -r -- "- Network: open, nothing is filtered or recorded." ;;
+    log)     print -r -- "- Network: every host is reachable through a proxy that records it." ;;
+    ask)     print -r -- "- Network: listed hosts only, through a proxy; for any other host the user is asked in a window outside, so a connection can wait or be refused. 'airlock net' here shows the list and what was refused. OUTSIDE: airlock net $c allow <host>. 'open <url>' does not open a browser: print the URL." ;;
+    *)       print -r -- "- Network: listed hosts only, through a proxy; anything else is refused (HTTP 403 from the proxy, or a connection error). 'airlock net' here shows the list and what was refused. OUTSIDE: airlock net $c allow <host>. 'open <url>' does not open a browser: print the URL." ;;
+  esac
+  print -r -- "- Logins and tool configs are per client. Own login in this workspace (log in here, e.g. gh auth login): ${iso:-none}. Taken from the user's real home: ${shr:-none}. OUTSIDE: airlock share $c <tool> or airlock isolate $c <tool>; 'airlock tools $c' lists all."
+  if [[ ${AIRLOCK_SSH:-isolated} == isolated ]]; then
+    print -r -- "- SSH: this client has its own key and no agent. 'airlock key' here prints the public key, which the user adds at the git host."
+  else
+    print -r -- "- SSH: the user's own keys and agent."
+  fi
+  [[ $(_al_mode keychain) == shared* ]] || print -r -- "- Keychain: a keychain of this client's own; items of the user's login keychain are not there."
+  [[ -n ${AIRLOCK_SCRUBBED:-} ]] && print -r -- "- Environment: these variables of the user's shell were removed on the way in: ${AIRLOCK_SCRUBBED// /, }. What this client needs goes into $root/.airlock/secrets.env (OUTSIDE)."
+  print -r -- "- $root/.airlock is read-only for you, except home, claude, tmp and the time log."
+  (( ${#l} >= 5 )) && print -r -- "- Volume: ${l[3]} used, ${l[4]} free (${l[5]}). When it fills up, tools fail in odd ways; 'airlock space' lists the largest folders, build caches can be deleted."
+  print -r -- ""
+  print -r -- "Commands that work here: airlock info (this text, current), status, space, net, scan, env, key, time, note. Not here: close, compact, tools, share, isolate, secret, update."
+}
+
 _al_status() {
   local -a repos=(${(f)"$(_al_repos)"}); local r br dirty ab ahead behind when state
   local note=$(_al_volume_note); [[ -n $note ]] && print -r -- $'  \e[38;5;167m'"$note"$'\e[0m'
@@ -173,6 +220,7 @@ airlock() {
     fetch)  print "fetching…"; _al_each_parallel fetch --all --prune --quiet ;;
     status|st) _al_status ;;
     space|du) _al_space ;;
+    info) _al_info ;;
     each)
       (( $# )) || { print "usage: airlock each <command…>"; return 1 }
       local r
@@ -256,6 +304,7 @@ airlock commands in this workspace:
   scan [repo]       files in the repos that run code by themselves (hooks, MCP, .envrc, …)
   net               network mode, allowed hosts, what was refused
   env               workspace, isolated/shared tools, secret names
+  info              what is closed in this workspace and which command outside opens it
   space             how full the volume is and the largest folders in it
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
@@ -269,7 +318,7 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'info:what is closed here and what opens it' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
   elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})

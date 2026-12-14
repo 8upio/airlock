@@ -25,7 +25,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/completions/_airlock get.sh install.sh raycast/*.sh scripts/build-proxy; do
+          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/bin/airlock share/bin/claude share/completions/_airlock get.sh install.sh raycast/*.sh scripts/build-proxy; do
             zsh -n "$f"
           done
 

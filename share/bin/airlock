@@ -1,0 +1,8 @@
+#!/bin/zsh -f
+# airlock inside a workspace, for programs that do not run an interactive
+# shell (Claude Code's own shell, scripts): the same commands as the 'airlock'
+# function of the workspace shell. Copied to <client>/.airlock/bin/airlock.
+f=${AIRLOCK_ROOT:?not inside an airlock workspace}/.airlock/zsh/workspace.zsh
+[[ -r $f ]] || { print -u2 "airlock: $f is missing: start the workspace again"; exit 1 }
+source $f
+airlock "$@"

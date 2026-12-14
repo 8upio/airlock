@@ -46,6 +46,7 @@ AIRLOCK_CONFIG=${AIRLOCK_CONFIG:-$HOME/.config/airlock/config}
 : ${AIRLOCK_TERMINAL:=terminal}             # terminal | iterm | ghostty
 : ${AIRLOCK_SHELL:=/bin/zsh}
 : ${AIRLOCK_BANNER:=1}                      # 0 = no banner when the shell starts
+: ${AIRLOCK_CLAUDE_BRIEF:=1}                # 0 = start Claude Code without the briefing about the workspace
 : ${AIRLOCK_TIME:=1}                        # 0 = no time tracking
 : ${AIRLOCK_IDLE_MIN:=5}                    # time tracking: idle after N minutes without input
 : ${AIRLOCK_NET:=off}                       # network mode of clients that set none: off | log | ask | enforce
@@ -567,15 +568,22 @@ ZSHRC
   cp -f "${AIRLOCK_SELF:h:h}/share/banner.zsh" "$a/zsh/banner.zsh" 2>/dev/null || true
   cp -f "${AIRLOCK_SELF:h:h}/share/workspace.zsh" "$a/zsh/workspace.zsh" 2>/dev/null || true
   cp -f "${AIRLOCK_SELF:h:h}/share/scan.zsh" "$a/zsh/scan.zsh" 2>/dev/null || true
+  # airlock and claude for programs inside: 'airlock info' and the rest without an
+  # interactive shell, and Claude Code started with a briefing about this workspace
+  for f in airlock claude; do
+    [[ -r ${AIRLOCK_SELF:h:h}/share/bin/$f ]] || continue
+    cmp -s "${AIRLOCK_SELF:h:h}/share/bin/$f" "$a/bin/$f" 2>/dev/null || { cp -f "${AIRLOCK_SELF:h:h}/share/bin/$f" "$a/bin/$f.new" && chmod 755 "$a/bin/$f.new" && mv -f "$a/bin/$f.new" "$a/bin/$f" }
+  done
   scan_snapshot $name
-  local -a iso=() shr=()
+  local -a iso=() shr=() modes=()
   for t in $TOOL_NAMES; do
+    modes+=("$t:$(tool_mode $t)")
     case "${TOOL_KIND[$t]}:$(tool_mode $t)" in
       token:isolated) iso+=($t) ;;
       token:*|*:shared) shr+=($t) ;;
     esac
   done
-  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" "update=$(cached_update)" "version=$AIRLOCK_VERSION" "net=$(net_mode $name)" >"$a/zsh/status"
+  print -rl -- "isolated=${(j: :)iso}" "shared=${(j: :)shr}" "update=$(cached_update)" "version=$AIRLOCK_VERSION" "net=$(net_mode $name)" "modes=${(j: :)modes}" >"$a/zsh/status"
 
   # SSH isolated: per-client key, config and known_hosts; no agent, nothing from ~/.ssh
   local sshf= nmode=$(net_mode $name) pb=$(proxy_bin)
@@ -1328,6 +1336,7 @@ sandbox_exec() {   # name cmd...
     PATH=$a/bin:$PATH
     AIRLOCK_SSH=$(tool_mode ssh)
     AIRLOCK_BANNER=$AIRLOCK_BANNER
+    AIRLOCK_CLAUDE_BRIEF=$AIRLOCK_CLAUDE_BRIEF
     AIRLOCK_TIME=$AIRLOCK_TIME
     AIRLOCK_IDLE_MIN=$AIRLOCK_IDLE_MIN
     SHELL_SESSIONS_DISABLE=1     # Terminal.app would save sessions under ZDOTDIR, which is read-only inside

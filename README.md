@@ -93,6 +93,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock pull` / `fetch` | `git pull --ff-only` / `git fetch --all --prune` in every repo under `repos/`, in parallel; repos without upstream are skipped |
 | `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
 | `airlock space` | how full the volume is and its largest folders (caches first) |
+| `airlock info` | what is closed in this workspace and which command outside opens it (also what Claude Code is told) |
 | `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
 | `airlock clone <url \| owner/repo> [dir]` | clone into `repos/` and cd there; `owner/repo` goes through `gh` with the workspace's login (GHE: set `GH_HOST` in `secrets.env`) |
 | `airlock clone --org <owner> [--match x]` | clone every repo of an org that is not in `repos/` yet, 4 at a time, archived repos skipped |
@@ -112,6 +113,10 @@ Commands that need the Mac outside the sandbox (`close`, `tools`, `secret`, `upd
 ### Start banner
 
 Every interactive airlock shell starts with the AIRLOCK logo and a status block: volume usage, isolated vs. shared tools, SSH key fingerprint, Claude account, secret names (never values) and every repo under `repos/` with branch, uncommitted changes (●), ahead (↑) / behind (↓) and last commit. From 90 % usage on, the banner and `airlock status` warn that the volume is nearly full: a full volume makes tools fail in ways that do not mention the disk (Claude Code cannot save its login, builds stop). Turn it off with `AIRLOCK_BANNER=0` in the config. Source: `share/banner.zsh`.
+
+### Claude Code knows where it is
+
+Inside a workspace, `claude` starts with a short briefing: that it runs in an airlock, what is closed right now (clipboard, Docker and other sockets, hosts, files outside, logins) and which command of yours opens it. When something fails because of the sandbox, the agent tells you that command and what it opens up, and does not try to get around it. The briefing is made at every start from the state of the workspace; `airlock info` inside prints it. It is read-only for the workspace, and changes nothing by itself: opening something stays your step, outside. `AIRLOCK_CLAUDE_BRIEF=0` in the config turns it off.
 
 ### Disk space
 

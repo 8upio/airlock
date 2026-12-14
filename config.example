@@ -8,6 +8,7 @@
 # AIRLOCK_TERMINAL=terminal           # terminal | iterm | ghostty
 # AIRLOCK_SHELL=/bin/zsh
 # AIRLOCK_BANNER=0                    # no logo/status when the shell starts
+# AIRLOCK_CLAUDE_BRIEF=0              # start Claude Code in a workspace without the briefing about it (airlock info)
 # AIRLOCK_UPDATE_CHECK=0              # no daily check for new releases
 
 # Time tracking (airlock time <client>)

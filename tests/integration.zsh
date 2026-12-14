@@ -470,6 +470,16 @@ if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret e
 else bad "secret export"; fi
 rm -f $rec
 
+print "== airlock info inside"
+out=$(inside "airlock info" 2>&1)
+[[ $out == *'workspace for the client "ci-a"'*"Clipboard: closed"* ]] && ok "airlock info runs inside without an interactive shell and tells the state" || bad "airlock info runs inside: ${${out//$'\n'/ | }[1,300]}"
+expect "the workspace cannot change the claude starter or its briefing" no "echo x >> $ra/.airlock/bin/claude || echo x >> $ra/.airlock/zsh/workspace.zsh"
+mkdir -p $ra/fakebin; print -r -- '#!/bin/sh
+printf "%s\n" "$1"' >$ra/fakebin/claude; chmod +x $ra/fakebin/claude
+out=$(inside "PATH=\$PATH:$ra/fakebin claude" 2>&1)
+[[ $out == "--append-system-prompt" ]] && ok "claude started inside gets the briefing" || bad "claude started inside gets the briefing: ${${out//$'\n'/ | }[1,300]}"
+rm -rf $ra/fakebin
+
 print "== close says who is in the way"
 T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1
 print x >$ra/busy.txt

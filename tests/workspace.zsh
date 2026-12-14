@@ -32,5 +32,36 @@ first=$(print -r -- $out | grep -n 'MB\|GB' | head -1)
 [[ $out != *$AIRLOCK_ROOT/* ]] && ok "al space shows paths relative to the workspace" || bad "al space shows paths relative to the workspace: $out"
 [[ $(print -r -- $out | grep -c 'home/Library$') == 0 ]] && ok "the Library folder itself is not counted on top of its caches" || bad "Library counted twice: $out"
 
+# ---- airlock info and the briefing for Claude Code ----
+B=${0:A:h:h}/share/bin
+mkdir -p $AIRLOCK_ROOT/.airlock/zsh $tmp/real $tmp/wsbin
+cp ${0:A:h:h}/share/workspace.zsh $AIRLOCK_ROOT/.airlock/zsh/workspace.zsh
+cp $B/claude $B/airlock $tmp/wsbin/
+print -l 'isolated=aws gh' 'shared=node' 'modes=aws:isolated clipboard:isolated gh:isolated keychain:isolated' >$AIRLOCK_ROOT/.airlock/zsh/status
+print -l '# list' 'allow example.com' 'socket /tmp/db.sock' >$AIRLOCK_ROOT/.airlock/network
+export AIRLOCK_REAL_HOME=/Users/me AIRLOCK_NET=enforce AIRLOCK_SSH=isolated AIRLOCK_SCRUBBED="GH_TOKEN NODE_OPTIONS"
+out=$($tmp/wsbin/airlock info)
+[[ $out == *'workspace for the client "acme"'* ]] && ok "airlock info works without an interactive shell and names the client" || bad "airlock info names the client: $out"
+[[ $out == *"Clipboard: closed"*"airlock share acme clipboard"* ]] && ok "info: closed clipboard, with the command that opens it" || bad "info: closed clipboard"
+[[ $out == *"Open now: /tmp/db.sock"*"airlock net acme socket"* ]] && ok "info: the sockets that are open, and how to open one" || bad "info: sockets"
+[[ $out == *"listed hosts only"*"airlock net acme allow"* ]] && ok "info: network mode enforce" || bad "info: network mode enforce"
+[[ $out == *"removed on the way in: GH_TOKEN, NODE_OPTIONS"* ]] && ok "info: names of removed variables" || bad "info: removed variables"
+print -l 'isolated=aws gh' 'shared=node' 'modes=aws:isolated clipboard:shared gh:isolated keychain:isolated' >$AIRLOCK_ROOT/.airlock/zsh/status
+out=$(AIRLOCK_NET=off $tmp/wsbin/airlock info)
+[[ $out == *"Clipboard: open"* && $out != *"share acme clipboard"* && $out == *"Network: open"* ]] && ok "info follows the state: shared clipboard, open network" || bad "info follows the state: $out"
+
+print -r -- '#!/bin/sh
+for a in "$@"; do printf "[%s]\n" "$a"; done' >$tmp/real/claude; chmod +x $tmp/real/claude
+run_claude() { PATH=$tmp/wsbin:$tmp/real:/usr/bin:/bin $tmp/wsbin/claude "$@" }
+out=$(run_claude)
+[[ $out == "[--append-system-prompt]"$'\n'"[You are running inside an airlock workspace"* ]] && ok "claude starts with the briefing" || bad "claude starts with the briefing: ${out[1,200]}"
+out=$(run_claude -p "what is here")
+[[ $out == *"[--append-system-prompt]"*"[-p]"$'\n'"[what is here]" ]] && ok "the user's own arguments follow unchanged" || bad "the user's own arguments follow unchanged: ${out[-200,-1]}"
+[[ $(run_claude mcp list) == "[mcp]"$'\n'"[list]" ]] && ok "a subcommand (claude mcp list) gets no briefing" || bad "a subcommand gets no briefing"
+[[ $(run_claude --append-system-prompt mine) == "[--append-system-prompt]"$'\n'"[mine]" ]] && ok "a system prompt of the user's own is left alone" || bad "a system prompt of the user's own is left alone"
+[[ $(AIRLOCK_CLAUDE_BRIEF=0 run_claude -c) == "[-c]" ]] && ok "AIRLOCK_CLAUDE_BRIEF=0 turns it off" || bad "AIRLOCK_CLAUDE_BRIEF=0 turns it off"
+out=$(PATH=$tmp/wsbin:/usr/bin:/bin $tmp/wsbin/claude 2>&1); rc=$?
+[[ $rc == 127 && $out == *"not installed"* ]] && ok "without a real claude it says so and does not call itself" || bad "without a real claude: rc=$rc $out"
+
 print "\n$pass passed, $failed failed"
 (( failed == 0 ))

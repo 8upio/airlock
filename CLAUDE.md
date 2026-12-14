@@ -12,7 +12,7 @@ Everything is plain zsh with no dependencies, except `airlock-proxy` (`proxy/`, 
 
 ```zsh
 # syntax (CI: both workflows)
-for f in bin/airlock share/*.zsh share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
+for f in bin/airlock share/*.zsh share/bin/* share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
 # smoke test, runs anywhere (CI: release.yml on ubuntu)
 zsh bin/airlock help >/dev/null && zsh bin/airlock version
 mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generated Seatbelt profile
@@ -36,6 +36,7 @@ zsh tests/integration.zsh
 - `bin/airlock`: the whole host-side CLI (~1300 lines). Sections: config, secret stores (keychain/bw/op), mount, tool registry, workspace layout, sandbox, terminal, `cmd_*` subcommands, `main` dispatcher at the bottom. Runs with `setopt err_exit pipe_fail no_unset`, so unset variables and failing pipelines abort.
 - `share/workspace.zsh`: the `airlock`/`al` function used **inside** a workspace shell (`pull`, `status`, `clone`, `note`, `time`, …). Separate from `bin/airlock`.
 - `share/banner.zsh`: start banner shown in workspace shells.
+- `share/bin/`: `airlock` and `claude` as programs for inside a workspace, copied to `<client>/.airlock/bin/` (first in `PATH`) on every start. `airlock` makes the in-workspace commands work without an interactive shell; `claude` starts Claude Code with the text of `airlock info` (`_al_info` in `workspace.zsh`) as an appended system prompt. Keep that text true: it is what the agent believes about the sandbox.
 - `share/scan.zsh`: repository scan (F7). Used in three places: sourced inside the workspace (`al scan`, banner count), sourced by `bin/airlock` for `_al_scan_status` / `_al_scan_print`, and its collecting part `_al_scan_raw` is run by `airlock scan` **inside** the client's sandbox. Approvals live in `~/.config/airlock/state/<client>.scan`; the workspace only gets the read-only copy `.airlock/zsh/scan-approved`.
 - `proxy/`: `airlock-proxy` (F6). One process per workspace session, started by `net_start` outside the sandbox; `rules.go` reads `<client>/.airlock/network` plus `share/network.defaults`, `proxy.go` decides and forwards, `main.go` has the subcommands (`serve`, `ctl` for the control socket, `connect` for ssh inside the sandbox, `check`). The zsh side is the section "network (F6)" in `bin/airlock` (`net_mode`, `net_start`, `cmd_net`). The mode is parsed twice, in zsh (`net_mode`) and in Go (`loadRules`): keep them in step, both read anything unclear as `enforce`.
 - `share/tools.conf`: tool registry (`name default kind paths`), overridable via `~/.config/airlock/tools.conf`.

@@ -1,0 +1,19 @@
+#!/bin/zsh -f
+# airlock: starts Claude Code inside a workspace with a briefing about it
+# (what is closed here and which command of the user opens it), so that the
+# agent says what to allow in place of trying to get around the sandbox.
+# Copied to <client>/.airlock/bin/claude on every start; AIRLOCK_CLAUDE_BRIEF=0
+# in the config turns the briefing off.
+self=${0:A:h} real= d= brief=
+for d in $path; do
+  [[ ${d:A} == $self ]] && continue
+  [[ -x $d/claude && ! -d $d/claude ]] && { real=$d/claude; break }
+done
+[[ -n $real ]] || { print -u2 "airlock: claude is not installed, or not shared into this workspace (airlock tools)"; exit 127 }
+# Only for a session: 'claude mcp list', 'claude update' and the like take no
+# prompt, and a prompt the user sets is left alone.
+if [[ ${AIRLOCK_CLAUDE_BRIEF:-1} != 0 && ! ${1:-} =~ '^[a-z][a-z-]*$' && ${argv[(I)--(append-|)system-prompt*]} == 0 ]]; then
+  brief=$(source ${AIRLOCK_ROOT:-/nonexistent}/.airlock/zsh/workspace.zsh 2>/dev/null; (( $+functions[_al_info] )) && _al_info 2>/dev/null)
+fi
+[[ -n $brief ]] && exec $real --append-system-prompt "$brief" "$@"
+exec $real "$@"
