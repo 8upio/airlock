@@ -10,6 +10,7 @@
 //	airlock-proxy ctl    SOCKET status | pending | recent | decide ID once|always|deny | stop
 //	airlock-proxy connect HOST PORT     stdin/stdout through the proxy (ssh ProxyCommand)
 //	airlock-proxy check  [--defaults FILE] --rules FILE HOST PORT
+//	airlock-proxy relay  --rules FILE --dir DIR [--pidfile FILE]   listed Unix sockets for running sessions (relay.go)
 //	airlock-proxy version
 package main
 
@@ -38,7 +39,7 @@ const version = "1"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: airlock-proxy serve | ctl | connect | check | version")
+		fmt.Fprintln(os.Stderr, "usage: airlock-proxy serve | ctl | connect | check | relay | version")
 		os.Exit(2)
 	}
 	var err error
@@ -51,6 +52,8 @@ func main() {
 		err = cmdConnect(os.Args[2:])
 	case "check":
 		err = cmdCheck(os.Args[2:])
+	case "relay":
+		err = cmdRelay(os.Args[2:])
 	case "version":
 		fmt.Println("airlock-proxy", version)
 	default:

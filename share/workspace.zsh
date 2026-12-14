@@ -87,7 +87,7 @@ _al_info() {
   else
     print -r -- "- Clipboard: closed, pbcopy and pbpaste fail. OUTSIDE: airlock share $c clipboard. That opens both directions: the workspace can then read whatever the user copies, passwords included. Say so."
   fi
-  print -r -- "- Unix sockets outside the workspace are closed: Docker (\"Cannot connect to the Docker daemon\", \"permission denied\"), password-manager and gpg agents, a database or tmux server of the Mac. Open now: ${${(j:, :)socks}:-none}. OUTSIDE: airlock net $c socket <path>, for Docker usually $AIRLOCK_REAL_HOME/.docker/run/docker.sock. With the Docker socket a container can mount folders of the Mac, which leads out of this sandbox. Say so."
+  print -r -- "- Unix sockets outside the workspace are closed: Docker (\"Cannot connect to the Docker daemon\", \"permission denied\"), password-manager and gpg agents, a database or tmux server of the Mac. Open now: ${${(j:, :)socks}:-none}. OUTSIDE: airlock net $c socket <path>, for Docker usually $AIRLOCK_REAL_HOME/.docker/run/docker.sock. That works at once, without restarting anything: within a second the socket is offered as $root/.airlock/run/<its file name>, and docker is already pointed there (DOCKER_HOST=${DOCKER_HOST:-not set}); try again after the user ran the command. Sockets in /tmp only open with the next start. With the Docker socket a container can mount folders of the Mac, which leads out of this sandbox. Say so."
   case ${AIRLOCK_NET:-off} in
     off)     print -r -- "- Network: open, nothing is filtered or recorded." ;;
     log)     print -r -- "- Network: every host is reachable through a proxy that records it." ;;

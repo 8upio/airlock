@@ -280,6 +280,7 @@ do_unmount() {
   is_mounted $name || return 0
   load_ws $name
   kc_lock $name
+  relay_stop $name
   # Spotlight or a process that is just exiting can keep a volume busy for a moment
   local try busy=
   for try in 1 2 3 4 5; do
@@ -291,6 +292,7 @@ do_unmount() {
   done
   if [[ -n $busy ]]; then
     kc_unlock $name || true     # shells that are still open keep working
+    relay_start $name
     busy_report $name
     exit 1
   fi
@@ -516,7 +518,7 @@ extra_reads() {   # client -> one path per line
 ensure_layout() {
   local name=$1 root=$(mount_of $1)
   local a=$root/.airlock f t
-  mkdir -p "$a"/{zsh,bin,ssh,home,tmp,time,claude}
+  mkdir -p "$a"/{zsh,bin,ssh,home,tmp,time,claude,run}
   chmod 700 "$a/ssh" "$a/home" "$a/tmp"
   load_ws $name
   apply_tools $name
@@ -1091,6 +1093,32 @@ net_socks() {   # client -> control sockets of the proxies that are running
   return 0
 }
 
+# Listed Unix sockets for shells that are already running (proxy/relay.go): one
+# relay per mounted client, outside the sandbox, offering them under
+# <client>/.airlock/run. It listens on the volume, so it ends before unmounting.
+relay_pid() {   # client -> pid of its running relay, or nothing
+  local pf=$STATE_DIR/$1.relay.pid pid=
+  [[ -r $pf ]] && pid=$(<"$pf")
+  [[ $pid == <-> ]] && kill -0 $pid 2>/dev/null && [[ $(ps -o comm= -p $pid 2>/dev/null) == *airlock-proxy* ]] && print -r -- $pid
+  return 0
+}
+relay_start() {   # client
+  local bin=$(proxy_bin) a=$(mount_of $1)/.airlock
+  [[ -n $bin && -d $a ]] || return 0
+  [[ -n $(relay_pid $1) ]] && return 0
+  mkdir -p "$a/run" "$STATE_DIR"
+  ( cd / && exec "$bin" relay --rules "$a/network" --dir "$a/run" --pidfile "$STATE_DIR/$1.relay.pid" ) &>/dev/null </dev/null &!
+  return 0
+}
+relay_stop() {   # client
+  local pid=$(relay_pid $1) i
+  [[ -n $pid ]] || { rm -f "$STATE_DIR/$1.relay.pid"; return 0 }
+  kill $pid 2>/dev/null || true
+  for i in {1..20}; do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  rm -f "$STATE_DIR/$1.relay.pid"
+  return 0
+}
+
 net_stop() {   # client: ends its proxies (after the volume is gone)
   local s bin=$(proxy_bin)
   for s in "$STATE_DIR/$1".proxy.*.sock(N); do
@@ -1234,7 +1262,21 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
         [[ -n $del ]] || lines+=("socket $x")
       done
       net_save $n $lines
-      info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it" ;;
+      if [[ -n $del ]]; then
+        info "closed for running shells of $n within a second where it was offered through .airlock/run; for good with their next start"
+      elif is_mounted $n && [[ -n $(proxy_bin) ]]; then
+        relay_start $n
+        for x in "$@"; do
+          if [[ ${x:A} != $x || $x == (/tmp|/private/tmp|/var/tmp|/private/var/tmp|/var/folders|/private/var/folders)/* ]]; then
+            info "$x: from the next airlock shell on, or 'airlock reload' (a link is on the way, or the folder is writable for every workspace)"
+          else
+            info "$x: reachable in running shells of $n at once, as $a/run/${x:t}"
+            [[ ${x:t} == docker.sock ]] && info "docker finds it there by itself (DOCKER_HOST is set in shells of $n started from now on; in older ones: export DOCKER_HOST=unix://$a/run/docker.sock)"
+          fi
+        done
+      else
+        info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it"
+      fi ;;
     log)
       local log=$a/net.log
       [[ -f $log && ! -L $log ]] || { info "nothing recorded yet for $n"; return 0 }
@@ -1328,6 +1370,7 @@ sandbox_exec() {   # name cmd...
   ensure_layout $name
   ensure_keychain $name
   net_start $name
+  relay_start $name
   local profile=$(priv_tmp $name.sb)
   gen_profile $name >"$profile"
 
@@ -1352,6 +1395,9 @@ sandbox_exec() {   # name cmd...
   [[ $(tool_mode chrome) == isolated ]] && env+=(TMPDIR=$a/tmp/)
   env+=(TMUX_TMPDIR=$a/tmp)      # tmux inside: its socket in the volume, /tmp sockets are out of reach
   [[ $(tool_mode claude) == isolated ]] && env+=(CLAUDE_CONFIG_DIR=$a/claude)
+  # Docker: where the relay offers the socket once you list it (airlock net <client>
+  # socket <path>), so that a shell that is already running gets it without a restart
+  [[ $(tool_mode docker) == isolated && -z ${DOCKER_HOST:-} ]] && env+=(DOCKER_HOST=unix://$a/run/docker.sock)
   [[ $(tool_mode claude-bin) == shared ]] || env+=(DISABLE_AUTOUPDATER=1)
   [[ $(tool_mode ssh) == isolated ]] && env+=(GIT_SSH_COMMAND="/usr/bin/ssh -F '$a/ssh/config'" SSH_AUTH_SOCK=)
 

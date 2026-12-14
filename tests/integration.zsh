@@ -179,6 +179,21 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   rm -f /private/tmp/airlock-ci-x.sock
   zsh $A net ci-a socket remove /tmp/airlock-ci-d/in/s.sock >/dev/null 2>&1
   rm -rf /private/tmp/airlock-ci-d /private/tmp/airlock-ci-e
+  # live: a socket listed while a session runs reaches it without a restart
+  zsh $A net ci-a socket remove $usock >/dev/null 2>&1
+  ( sleep 4; zsh $A net ci-a socket $usock >/dev/null 2>&1 ) &
+  granter=$!
+  out=$(T 60 zsh $A run ci-a -- /bin/sh -c "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null 2>/dev/null | grep -q pong && echo early; i=0; while [ \$i -lt 40 ] && [ ! -S $ra/.airlock/run/airlock-ci.sock ]; do sleep 0.5; i=\$((i+1)); done; nc -U $ra/.airlock/run/airlock-ci.sock </dev/null" </dev/null 2>&1)
+  wait $granter 2>/dev/null
+  [[ $out == pong ]] && ok "a socket listed while a session runs is reachable in it at once (through .airlock/run)" || bad "a socket listed while a session runs is reachable in it at once: ${${out//$'\n'/ | }[1,300]}"
+  expect "the workspace cannot put a socket of its own in that place" no "rm $ra/.airlock/run/airlock-ci.sock || mv $ra/.airlock/run/airlock-ci.sock $ra/.airlock/run/x || : >$ra/.airlock/run/y"
+  expect "docker is pointed at the place where its socket would be offered" yes "[ \"\$DOCKER_HOST\" = unix://$ra/.airlock/run/docker.sock ]"
+  zsh $A net ci-a socket remove $usock >/dev/null 2>&1
+  sleep 2.5
+  expect "and taking it off the list closes it for running sessions" no "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null | grep pong"
+  zsh $A net ci-a socket /tmp/airlock-ci.sock >/dev/null 2>&1; sleep 2.5
+  [[ ! -e $ra/.airlock/run/airlock-ci.sock ]] && ok "a socket in /tmp is not offered live (a session could have planted a link there)" || bad "a socket in /tmp is not offered live"
+  zsh $A net ci-a socket remove /tmp/airlock-ci.sock >/dev/null 2>&1
 else
   xfail "F8: Unix sockets not checked, the test sockets did not answer outside either"
 fi

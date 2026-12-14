@@ -282,6 +282,8 @@ airlock net acme log                      # what passed and what was refused
 airlock net acme watch                    # mode ask: decide here (a, o, d)
 ```
 
+**Sockets without a restart.** A socket you list is offered to shells of that client that are already running, within a second, as `<client>/.airlock/run/<file name>`. For Docker nothing else is needed: `DOCKER_HOST` points there in every workspace shell, so after `airlock net acme socket ~/.docker/run/docker.sock` a running `docker` or Claude Code session just works on the next try. For other programs point them at that path. This goes through a small relay outside the sandbox that forwards to exactly the listed paths. It does not serve sockets in `/tmp` or behind a link (a session that started earlier could have put a link there); those open with the next start or `airlock reload`. Remember what the Docker socket means: a container can mount folders of your Mac.
+
 Changes to the list apply to open shells at once; switching to or from `off` and local ports apply at the next start. Inside the workspace `airlock net` shows the list and what was refused, with the command that would allow it; changing the list works outside only.
 
 **Mode ask.** `airlock open` opens a second window with `airlock net <client> watch`, where waiting connections are listed and you answer with one key. If no watch window is open, a macOS dialog asks instead (`AIRLOCK_NET_DIALOG=0` turns that off). The question never appears inside the workspace, where the agent could answer it.
