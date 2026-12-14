@@ -443,12 +443,13 @@ else
 
   # mode ask: the connection waits until someone outside decides
   net mode ask
+  answered=
   answer() {   # once|always|deny: answers the next question of ci-a from outside
     local s line i
     for i in {1..150}; do
       for s in $state/ci-a.proxy.*.sock(N); do
         line=$($PB ctl $s pending 2>/dev/null)
-        [[ $line == <->$'\t'* ]] && { $PB ctl $s decide ${line%%$'\t'*} $1 >/dev/null 2>&1; return }
+        [[ $line == <->$'\t'* ]] && { answered=$($PB ctl $s decide ${line%%$'\t'*} $1 2>&1); return }
       done
       sleep 0.1
     done
@@ -469,7 +470,7 @@ else
   answer always; wait $job
   out=$(zsh $A net ci-a 2>/dev/null)
   if grep -q hello-from-web $asked && [[ $out == *$'\n'"allow    $ip:18080"$'\n'* ]]; then ok "mode ask: 'always' is stored in the client's list"
-  else bad "mode ask: 'always' is stored in the client's list ($(head -c 100 $asked | tr '\n' ' ') / ${${out//$'\n'/ }[1,120]})"; fi
+  else bad "mode ask: 'always' is stored in the client's list ($(head -c 100 $asked | tr '\n' ' ') / proxy said: ${${answered//$'\n'/ }[1,200]} / ${${out//$'\n'/ }[1,120]})"; fi
   rm -f $asked
   T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1 && ok "a change made by airlock itself needs no confirmation at the next start" || bad "a change made by airlock itself needs no confirmation at the next start"
 
@@ -586,7 +587,7 @@ after=$(du -sk $AIRLOCK_VAULTS/ci-c.sparsebundle | awk '{print $1}')
 (( rc == 0 && full > 390000 && full - after > 300000 )) && ok "compact gives the room of a deleted 400 MB file back ($(( full / 1024 )) MB with the file, $(( before / 1024 )) MB after deleting, $(( after / 1024 )) MB after compact)" || bad "compact gives the room of a deleted 400 MB file back: rc=$rc full=$full before=$before after=$after ${${out//$'\n'/ }[1,400]}"
 [[ $(inside "cat $rc3/compact-marker" ci-c 2>/dev/null) == kept ]] && ok "the volume opens after compact and its files are there" || bad "the volume opens after compact and its files are there"
 zsh $A close -a >/dev/null 2>&1
-T 300 zsh $A compact -a >/dev/null 2>&1 && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client"
+out=$(T 300 zsh $A compact -a 2>&1) && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client (${${out//$'\n'/ }[1,300]})"
 
 print "\n$pass passed, $failed failed, $known known gaps"
 print -r -- "::notice title=airlock tests::$pass passed, $failed failed, $known known gaps"
