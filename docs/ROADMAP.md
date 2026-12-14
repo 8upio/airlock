@@ -46,6 +46,10 @@ None of them combines per-client identity, an OS sandbox, encrypted per-client v
 - [ ] **Restrict Mach services** (ora known gap). Narrow `mach-lookup` so the sandbox cannot reach the keychain of other clients or password-manager XPC services. Depends on the per-client keychain.
 - [ ] **Phantom credentials** (ai-jail), optional. Real API keys stay outside; the proxy swaps a placeholder for the real value only towards the bound host.
 
+## Ideas (not scheduled)
+
+- **Inspect mode for the proxy.** A CA per client, key outside the sandbox, so the proxy can open TLS for hosts listed for it and pass everything else through closed as today. Two uses: rules by path and method (only `github.com/<org>/*`, no `POST` to `gist.github.com`), which closes the gap that an allowed host can also receive data; and seeing what a third-party SDK inside the client's code really sends, though a debugger or the SDK's own logging often answers that already. Costs: every tool looks for trusted CAs somewhere else (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, the keychain for everything on the Security framework), clients that pin certificates must stay on the closed path, the proxy would see tokens and the Claude login in plain text, a log with content is client material, and HTTP/2, WebSockets and streaming have to pass cleanly. Only as a mode per client and per host, never the default.
+
 ## Not planned
 
 - Auto-activation on `cd` (tentaqles). airlock deliberately opens a separate sandboxed shell; a plain `cd` cannot apply a sandbox to the running shell.
