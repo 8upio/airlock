@@ -75,5 +75,12 @@ out=$(PATH=$tmp/wsbin:/usr/bin:/bin $tmp/wsbin/claude 2>&1); rc=$?
 out=$($tmp/wsbin/airlock reload); rc=$?
 [[ $rc == 1 && $out == *"only works typed into that shell"* && ! -e $AIRLOCK_ROOT/.airlock/tmp/.reload-cwd ]] && ok "airlock reload from a program explains itself and restarts nothing" || bad "airlock reload from a program: rc=$rc $out"
 
+# ---- the client name typed as outside ----
+out=$(airlock net acme port 8765)
+[[ $out == *"'airlock net acme port 8765'"* && $out != *"acme acme"* ]] && ok "airlock net <client> … inside names the outside command without doubling the client" || bad "client name doubled: $out"
+out=$(airlock net port 8765)
+[[ $out == *"'airlock net acme port 8765'"* ]] && ok "airlock net … without the client still names the outside command" || bad "outside command: $out"
+[[ $(airlock net acme) == $(airlock net) && $(airlock info acme) == $(airlock info) ]] && ok "the own client name after a command is accepted" || bad "the own client name after a command is accepted"
+
 print "\n$pass passed, $failed failed"
 (( failed == 0 ))

@@ -217,6 +217,8 @@ _al_clone() {
 
 airlock() {
   local sub=${1:-help}; (( $# )) && shift
+  # outside these take the client first; typed the same way here, the name is dropped
+  [[ $sub == (net|scan|key|time|info|space|du|status|st|reload) && ${1:-} == $AIRLOCK && -n $AIRLOCK ]] && shift
   case $sub in
     pull)   print "pulling (fast-forward only)…"; _al_each_parallel pull --ff-only --quiet ;;
     fetch)  print "fetching…"; _al_each_parallel fetch --all --prune --quiet ;;
