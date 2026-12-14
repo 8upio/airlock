@@ -24,6 +24,7 @@ _airlock_tools() {
 _airlock() {
   local -a cmds=(
     'new:create an encrypted workspace for a client'
+    'setup:git identity, SSH key and logins of a workspace'
     'open:mount and open a sandboxed terminal window'
     'shell:mount and enter the sandboxed shell here'
     'run:run one command inside the client sandbox'
@@ -50,7 +51,7 @@ _airlock() {
   fi
   local sub=${words[2]}
   case $sub in
-    open|o|shell|sh|key|profile)
+    open|o|shell|sh|key|profile|setup)
       (( CURRENT == 3 )) && _airlock_clients ;;
     run)
       if (( CURRENT == 3 )); then _airlock_clients
@@ -109,7 +110,8 @@ _airlock() {
     update)
       (( CURRENT == 3 )) && _message 'version tag, e.g. v0.6.0 (default: latest)' ;;
     new)
-      (( CURRENT == 3 )) && _message 'new client name (a-z, 0-9, -)' ;;
+      if (( CURRENT == 3 )); then _message 'new client name (a-z, 0-9, -)'
+      else compadd -- --no-setup; fi ;;
   esac
 }
 

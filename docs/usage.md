@@ -2,7 +2,7 @@
 
 Day-to-day work with airlock: installing and updating, the commands inside a workspace, per-client logins and tools, the repository scan and the config. Back to the [README](../README.md).
 
-**Contents:** [Install and update](#install-and-update) · [Working in a workspace](#working-in-a-workspace) · [Logins, tools and secrets per client](#logins-tools-and-secrets-per-client) · [Repository scan](#repository-scan) · [Config](#config)
+**Contents:** [Install and update](#install-and-update) · [Setting up a client](#setting-up-a-client) · [Working in a workspace](#working-in-a-workspace) · [Logins, tools and secrets per client](#logins-tools-and-secrets-per-client) · [Repository scan](#repository-scan) · [Config](#config)
 
 ## Install and update
 
@@ -34,6 +34,23 @@ fpath=(~/.local/share/zsh/site-functions $fpath)
 ```
 
 Completes subcommands, client names, tool names and modes.
+
+## Setting up a client
+
+`airlock new acme` creates the volume and then asks what a workspace needs before the first commit:
+
+```
+airlock: setting up acme. Enter keeps what is in brackets.
+git name for acme [Jane Doe]:
+git email for acme: jane@acme.example
+copy the SSH public key of acme to the clipboard, to add it at the client's git host? (y/n) [y]:
+log in to GitHub CLI for acme now (gh auth login)? (y/n) [n]: y
+log in to Claude Code for acme now (claude auth login)? (y/n) [n]: y
+```
+
+- The git identity goes into the client's own `.airlock/gitconfig`, which includes your `~/.gitconfig` (so the name offered in brackets may be your own). Without one, commits fall back to your own identity.
+- `gh auth login` and `claude auth login` run inside the client's sandbox, so token and keychain item land in that workspace, never in your own login. A tool you share with the workspace (`airlock share acme gh`) is skipped: it already uses your own login.
+- Run it again any time with `airlock setup acme`. `airlock new acme --no-setup` skips the questions; they are also skipped when `airlock new` does not run in a terminal (Raycast, scripts).
 
 ## Working in a workspace
 

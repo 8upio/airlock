@@ -79,7 +79,7 @@ zsh tests/integration.zsh
 
 ## When adding or changing a subcommand
 
-- Host CLI: add `cmd_<name>` and a case in `main`; the help text is the header comment of `bin/airlock` (`usage` prints lines 2–24 with `sed`, so keep the header within that range or adjust `usage`).
+- Host CLI: add `cmd_<name>` and a case in `main`; the help text is the header comment of `bin/airlock` (`usage` prints lines 2–26 with `sed`, so keep the header within that range or adjust `usage`).
 - In-workspace command: `share/workspace.zsh`.
 - Update `share/completions/_airlock` and the user docs (README.md, docs/usage.md or docs/network.md).
 - Sandbox or isolation changes: add an `expect` line to `tests/integration.zsh`.
