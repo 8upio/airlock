@@ -93,8 +93,9 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func render() {
         let anyOpen = clients.contains(where: \.isOpen)
         if let b = item.button {
-            let symbol = lastError != nil ? "exclamationmark.triangle" : (anyOpen ? "lock.open.fill" : "lock.fill")
-            b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: anyOpen ? "airlock: workspaces open" : "airlock: all locked")
+            b.image = lastError != nil
+                ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "airlock: error")
+                : lockGlyph(open: anyOpen)
             b.image?.isTemplate = true
             let t = statusTitle(clients)
             b.title = t.isEmpty ? "" : " " + t
@@ -121,7 +122,7 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             menu.addItem(.separator())
             let lock = action("Lock all", #selector(lockAll), nil)
-            lock.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
+            lock.image = lockGlyph(open: false, height: 14)
             lock.keyEquivalent = "l"
             menu.addItem(lock)
             menu.addItem(.separator())
@@ -192,3 +193,41 @@ let delegate = MenuBar()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+
+/// The airlock lock with the shell prompt cut out of its body, as in the logo
+/// (docs/assets/logo.svg), in one colour: a template image macOS paints to
+/// match the menu bar. `open` lifts the shackle. Drawn in the logo's
+/// coordinates (viewBox 200 130 624 700, y turned upwards).
+func lockGlyph(open: Bool, height: CGFloat = 18) -> NSImage {
+    let size = NSSize(width: (height * 624 / 700).rounded(), height: height)
+    let img = NSImage(size: size, flipped: false) { rect in
+        let t = NSAffineTransform()
+        t.scaleX(by: rect.width / 624, yBy: rect.height / 700)
+        t.translateX(by: -200, yBy: -130)
+        t.concat()
+        NSColor.black.set()
+        let top: CGFloat = open ? 663 : 593
+        let shackle = NSBezierPath()
+        shackle.move(to: NSPoint(x: 389.5, y: 490))
+        shackle.line(to: NSPoint(x: 389.5, y: top))
+        shackle.appendArc(withCenter: NSPoint(x: 512, y: top), radius: 122.5, startAngle: 180, endAngle: 0, clockwise: true)
+        shackle.line(to: NSPoint(x: 634.5, y: open ? 620 : 490))
+        shackle.lineWidth = 72
+        shackle.stroke()
+        NSBezierPath(roundedRect: NSRect(x: 264.5, y: 150.5, width: 495, height: 365), xRadius: 60, yRadius: 60).fill()
+        NSGraphicsContext.current?.compositingOperation = .destinationOut
+        let chevron = NSBezierPath()
+        chevron.move(to: NSPoint(x: 372, y: 408))
+        chevron.line(to: NSPoint(x: 467, y: 340.5))
+        chevron.line(to: NSPoint(x: 372, y: 265.5))
+        chevron.lineWidth = 56
+        chevron.lineCapStyle = .round
+        chevron.lineJoinStyle = .round
+        chevron.stroke()
+        NSBezierPath(roundedRect: NSRect(x: 502, y: 248, width: 150, height: 50), xRadius: 25, yRadius: 25).fill()
+        return true
+    }
+    img.isTemplate = true
+    img.accessibilityDescription = open ? "airlock: workspaces open" : "airlock: all locked"
+    return img
+}

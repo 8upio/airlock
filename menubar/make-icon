@@ -1,0 +1,34 @@
+#!/bin/zsh
+# Renders menubar/icon.svg (icon-small.svg for 16 and 32 pixels) into
+# menubar/AppIcon.icns. Run it by hand after changing either SVG and commit the
+# result: build.zsh only copies the .icns, so a rebuild on another Mac gives
+# the same bytes (scripts/release compares the app's sealed resources too).
+# Needs a Mac with Xcode or the Command Line Tools.
+emulate -L zsh; setopt err_exit pipe_fail
+src=${0:A:h}
+tmp=$(mktemp -d $src/.make-icon.XXXXXX); trap 'rm -rf -- $tmp' EXIT
+chmod 700 $tmp; export TMPDIR=$tmp/
+cat >$tmp/render.swift <<'SWIFT'
+import AppKit
+let a = CommandLine.arguments
+guard let img = NSImage(contentsOf: URL(fileURLWithPath: a[1])), let px = Int(a[3]) else { exit(1) }
+let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
+  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+img.draw(in: NSRect(x: 0, y: 0, width: px, height: px))
+NSGraphicsContext.restoreGraphicsState()
+try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: a[2]))
+SWIFT
+xcrun --sdk macosx swiftc -o $tmp/render $tmp/render.swift
+set=$tmp/AppIcon.iconset; mkdir $set
+for name px svg in \
+  icon_16x16 16 icon-small.svg  icon_16x16@2x 32 icon-small.svg \
+  icon_32x32 32 icon-small.svg  icon_32x32@2x 64 icon.svg \
+  icon_128x128 128 icon.svg     icon_128x128@2x 256 icon.svg \
+  icon_256x256 256 icon.svg     icon_256x256@2x 512 icon.svg \
+  icon_512x512 512 icon.svg     icon_512x512@2x 1024 icon.svg; do
+  $tmp/render $src/$svg $set/$name.png $px
+done
+iconutil -c icns -o $src/AppIcon.icns $set
+print -r -- "make-icon: $src/AppIcon.icns"

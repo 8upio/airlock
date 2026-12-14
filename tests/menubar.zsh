@@ -16,3 +16,7 @@ zsh $root/menubar/build.zsh $tmp/out >/dev/null
 lipo -archs $tmp/out/airlock.app/Contents/MacOS/airlock-menubar | grep -q 'x86_64 arm64\|arm64 x86_64' \
   && print "  ok    the app builds, for both architectures, signed ad hoc" \
   || { print "  FAIL  the app builds for both architectures"; exit 1 }
+cmp -s $root/menubar/AppIcon.icns $tmp/out/airlock.app/Contents/Resources/AppIcon.icns \
+  && /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' $tmp/out/airlock.app/Contents/Info.plist | grep -qx AppIcon \
+  && print "  ok    the app carries the committed icon" \
+  || { print "  FAIL  the app carries the committed icon"; exit 1 }

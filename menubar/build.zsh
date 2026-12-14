@@ -33,7 +33,8 @@ tmp=$(mktemp -d $out/.airlock-build.XXXXXX); trap 'rm -rf -- $tmp' EXIT
 chmod 700 $tmp
 export TMPDIR=$tmp/   # swiftc's intermediate files too
 app=$tmp/airlock.app
-mkdir -p $app/Contents/MacOS
+mkdir -p $app/Contents/MacOS $app/Contents/Resources
+cp $src/AppIcon.icns $app/Contents/Resources/AppIcon.icns   # from make-icon, committed
 for arch in arm64 x86_64; do
   xcrun --sdk macosx swiftc -O -target $arch-apple-macos13 -module-name AirlockMenuBar \
     -o $tmp/airlock-menubar-$arch $src/Model.swift $src/main.swift
@@ -47,6 +48,7 @@ cat >$app/Contents/Info.plist <<PLIST
   <key>CFBundleIdentifier</key><string>io.8up.airlock.menubar</string>
   <key>CFBundleName</key><string>airlock</string>
   <key>CFBundleExecutable</key><string>airlock-menubar</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>

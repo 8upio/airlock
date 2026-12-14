@@ -74,8 +74,8 @@ proxy_signed() {   # file in the package, the rebuild of it
 }
 # The menu bar app is built too, with the Xcode named in menubar/xcode (Swift
 # gives the same program for the same source with the same Xcode). Compared the
-# same way: the bundle holds exactly the files of the rebuild, Info.plist is the
-# same bytes, each architecture of the program the same code.
+# same way: the bundle holds exactly the files of the rebuild, Info.plist and
+# the icon are the same bytes, each architecture of the program the same code.
 want_xcode=$(<$tmp/src/menubar/xcode)
 say "rebuilding the menu bar app from $tag (Xcode $want_xcode)"
 zsh $tmp/src/menubar/build.zsh --pinned $tmp/src/libexec >/dev/null 2>$tmp/err \
@@ -86,6 +86,10 @@ app=$pkg/libexec/airlock.app own=$tmp/src/libexec/airlock.app
 [[ "$(cd $app && find . | sort)" == "$(cd $own && find . | sort)" ]] || die "the menu bar app in the package holds other files than the rebuild:
 $(diff <(cd $app && find . | sort) <(cd $own && find . | sort))"
 cmp -s $app/Contents/Info.plist $own/Contents/Info.plist || die "the Info.plist of the menu bar app differs from the rebuild"
+for f in $own/Contents/Resources/*(N.); do   # the icon: copied from the tag, so the same bytes
+  [[ ! -L $app/Contents/Resources/${f:t} ]] && cmp -s $f $app/Contents/Resources/${f:t} \
+    || die "the menu bar app's ${f:t} differs from the tagged source"
+done
 # every part of the universal binary is compared: no extra architecture can ride along
 archs=$(lipo -archs $app/Contents/MacOS/airlock-menubar 2>/dev/null) || die "the menu bar app is no Mach-O program"
 local -a got_archs=(${(o)=archs}) own_archs=(${(o)=$(lipo -archs $own/Contents/MacOS/airlock-menubar)})
