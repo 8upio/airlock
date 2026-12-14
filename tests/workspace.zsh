@@ -25,11 +25,20 @@ _al_volume_note >/dev/null && ok "reading the real volume does not fail" || bad 
 # ---- al space ----
 head -c 3000000 /dev/zero >$AIRLOCK_ROOT/.airlock/home/Library/Caches/go-build/blob
 head -c 1200000 /dev/zero >$AIRLOCK_ROOT/.airlock/home/.npm/blob
+head -c 1200000 /dev/zero >$AIRLOCK_ROOT/repos/api/blob
 out=$(airlock space)
 first=$(print -r -- $out | grep -n 'MB\|GB' | head -1)
 [[ $first == *".airlock/home/Library/Caches/go-build" ]] && ok "al space lists the largest folder first, caches by name" || bad "al space lists the largest folder first: $out"
 [[ $out == *".airlock/home/.npm"* && $out == *"repos/api"* ]] && ok "al space covers hidden home folders and repos" || bad "al space covers hidden home folders and repos: $out"
 [[ $out != *$AIRLOCK_ROOT/* ]] && ok "al space shows paths relative to the workspace" || bad "al space shows paths relative to the workspace: $out"
+head -c 5000000 /dev/zero >$AIRLOCK_ROOT/.airlock/home/big.bin
+head -c 2000000 /dev/zero >$AIRLOCK_ROOT/export.zip
+mkdir -p $AIRLOCK_ROOT/.airlock/home/.emptyish
+out=$(airlock space)
+first=$(print -r -- $out | grep -n 'MB\|GB' | head -1)
+[[ $first == *".airlock/home/big.bin" ]] && ok "al space also lists single large files in the home" || bad "al space also lists single large files in the home: $out"
+[[ $out == *" export.zip"* ]] && ok "al space lists what lies at the top of the workspace" || bad "al space lists what lies at the top of the workspace: $out"
+[[ $out != *".emptyish"* && $out != *" 0 MB"* ]] && ok "al space leaves out what takes no room" || bad "al space leaves out what takes no room: $out"
 [[ $(print -r -- $out | grep -c 'home/Library$') == 0 ]] && ok "the Library folder itself is not counted on top of its caches" || bad "Library counted twice: $out"
 
 # ---- airlock info and the briefing for Claude Code ----

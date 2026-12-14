@@ -92,7 +92,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 |---|---|
 | `airlock pull` / `fetch` | `git pull --ff-only` / `git fetch --all --prune` in every repo under `repos/`, in parallel; repos without upstream are skipped |
 | `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
-| `airlock space` | how full the volume is and its largest folders (caches first) |
+| `airlock space` | how full the volume is and its largest folders and files |
 | `airlock info` | what is closed in this workspace and which command outside opens it (also what Claude Code is told) |
 | `airlock reload` | start this shell again, in the same window and folder, with what you changed outside (tools, sockets, network mode) |
 | `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
@@ -123,7 +123,7 @@ A running sandbox cannot be widened, so what you open outside (`airlock share`, 
 
 ### Disk space
 
-A client volume holds up to 50 GB (`AIRLOCK_SIZE` for new ones). Its image in `~/Airlock/` grows as the volume fills and does not shrink when you delete files inside. Build caches are the usual reason a volume fills up: `airlock space` in the workspace lists the largest folders. To give freed room back to your disk, close the client and compact its image:
+A client volume holds up to 50 GB (`AIRLOCK_SIZE` for new ones). Its image in `~/Airlock/` grows as the volume fills and does not shrink when you delete files inside. Build caches are the usual reason a volume fills up: `airlock space` in the workspace lists the largest folders and files. To give freed room back to your disk, close the client and compact its image:
 
 ```zsh
 airlock close acme

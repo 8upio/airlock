@@ -46,15 +46,17 @@ _al_volume_note() {   # [used-percent free] -> one line when the volume is nearl
   print -r -- "volume ${pct}% full, $free free. Tools fail in odd ways when it fills up (logins, builds). See what takes the room: al space"
 }
 
-_al_space() {   # the largest folders of this workspace: caches, home, repos
+_al_space() {   # what takes the room in this workspace: caches, home, repos, single large files
   local h=$AIRLOCK_ROOT/.airlock/home
-  local -a dirs=($h/Library/Caches/*(N/) $h/*(N/) $h/.*(N/) $AIRLOCK_ROOT/.airlock/claude(N/) $AIRLOCK_ROOT/.airlock/tmp(N/) $AIRLOCK_ROOT/repos/*(N/))
-  dirs=(${dirs:#$h/Library})
+  # folders and plain files, links are not followed (a shared tool lives in your real home)
+  local -a dirs=($h/Library/Caches/*(N/) $h/*(N/,.) $h/.*(N/,.) $AIRLOCK_ROOT/.airlock/claude(N/) $AIRLOCK_ROOT/.airlock/tmp(N/)
+                 $AIRLOCK_ROOT/repos/*(N/,.) $AIRLOCK_ROOT/*(N/,.) $AIRLOCK_ROOT/.*(N/,.))
+  dirs=(${dirs:#$h/Library}); dirs=(${dirs:#$AIRLOCK_ROOT/repos}); dirs=(${dirs:#$AIRLOCK_ROOT/.airlock})
   local -a l=(${=$(df -h $AIRLOCK_ROOT 2>/dev/null | tail -1)})
   (( ${#l} >= 5 )) && print -r -- "volume  ${l[3]} used, ${l[4]} free (${l[5]})"
   (( ${#dirs} )) || return 0
   print "measuring, this can take a minute…"
-  du -xsk -- $dirs 2>/dev/null | sort -rn | head -n 12 | awk -v root="$AIRLOCK_ROOT/" '
+  du -xsk -- $dirs 2>/dev/null | awk '$1 >= 512' | sort -rn | head -n 12 | awk -v root="$AIRLOCK_ROOT/" '
     { k = $1; sub(/^[0-9]+[ \t]+/, ""); if (index($0, root) == 1) $0 = substr($0, length(root) + 1)
       if (k >= 1048576) printf "  %6.1f GB  %s\n", k / 1048576, $0; else printf "  %6.0f MB  %s\n", k / 1024, $0 }'
   print "Caches can go (the tool builds them again): go clean -cache, npm cache clean --force, or delete the folder."
@@ -103,7 +105,7 @@ _al_info() {
   [[ $(_al_mode keychain) == shared* ]] || print -r -- "- Keychain: a keychain of this client's own; items of the user's login keychain are not there."
   [[ -n ${AIRLOCK_SCRUBBED:-} ]] && print -r -- "- Environment: these variables of the user's shell were removed on the way in: ${AIRLOCK_SCRUBBED// /, }. What this client needs goes into $root/.airlock/secrets.env (OUTSIDE)."
   print -r -- "- $root/.airlock is read-only for you, except home, claude, tmp and the time log."
-  (( ${#l} >= 5 )) && print -r -- "- Volume: ${l[3]} used, ${l[4]} free (${l[5]}). When it fills up, tools fail in odd ways; 'airlock space' lists the largest folders, build caches can be deleted."
+  (( ${#l} >= 5 )) && print -r -- "- Volume: ${l[3]} used, ${l[4]} free (${l[5]}). When it fills up, tools fail in odd ways; 'airlock space' lists the largest folders and files, build caches can be deleted."
   print -r -- ""
   print -r -- "Commands that work here: airlock info (this text, current), status, space, net, scan, env, key, time, note. Only typed by the user into the workspace shell: airlock reload. Not here: close, compact, tools, share, isolate, secret, update."
 }
@@ -315,7 +317,7 @@ airlock commands in this workspace:
   env               workspace, isolated/shared tools, secret names
   info              what is closed in this workspace and which command outside opens it
   reload            start this shell again with what you changed outside (tools, sockets, network)
-  space             how full the volume is and the largest folders in it
+  space             how full the volume is and the largest folders and files in it
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
 HELP
@@ -328,7 +330,7 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'info:what is closed here and what opens it' 'reload:start this shell again with the current settings' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'info:what is closed here and what opens it' 'reload:start this shell again with the current settings' 'space:largest folders and files in the volume' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
   elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})
