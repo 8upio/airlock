@@ -470,6 +470,24 @@ if print -r -- $'correct horse battery\ncorrect horse battery' | zsh $A secret e
 else bad "secret export"; fi
 rm -f $rec
 
+print "== close says who is in the way"
+T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1
+print x >$ra/busy.txt
+( cd $ra/repos && exec sleep 300 ) &
+hold1=$!
+sleep 300 <$ra/busy.txt &
+hold2=$!
+out=$(T 120 zsh $A close ci-a 2>&1); rc=$?
+[[ $rc != 0 && $out == *"sleep, pid $hold1: is in the folder repos"* ]] && ok "close names the program that sits in a folder of the volume" || bad "close names the program that sits in a folder of the volume: rc=$rc ${${out//$'\n'/ | }[1,600]}"
+[[ $out == *"sleep, pid $hold2: 1 open files, none for writing"*"for example busy.txt"* ]] && ok "and the one with an open file, with an example" || bad "and the one with an open file, with an example: ${${out//$'\n'/ | }[1,600]}"
+[[ $out == *"nothing is open for writing, so forcing loses no data: airlock close -f ci-a"* ]] && ok "read-only use: it says that forcing loses nothing" || bad "read-only use: it says that forcing loses nothing"
+sleep 300 >>$ra/busy.txt &
+hold3=$!
+out=$(T 120 zsh $A close ci-a 2>&1)
+[[ $out == *"pid $hold3: 1 open files, 1 of them for writing"* && $out != *"forcing loses no data"* && $out == *"what they have not saved is lost"* ]] && ok "a file open for writing: it warns before forcing" || bad "a file open for writing: it warns before forcing: ${${out//$'\n'/ | }[1,600]}"
+kill $hold1 $hold2 $hold3 2>/dev/null; wait $hold1 $hold2 $hold3 2>/dev/null
+T 120 zsh $A close ci-a >/dev/null 2>&1 && ok "once they are gone it closes without force" || bad "once they are gone it closes without force"
+
 out=$(zsh $A close -a 2>&1); left=$(zsh $A list | grep '●')
 [[ -z $left ]] && ok "close --all unmounts everything (no force)" || bad "close --all unmounts everything (no force): ${${out//$'\n'/ }[1,900]} | still mounted: ${left//$'\n'/ }"
 
