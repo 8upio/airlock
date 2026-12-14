@@ -1,6 +1,6 @@
 # airlock security plan
 
-Status: steps 1 and 2 are released (0.8.0, 0.9.0); steps 3 and 4 are implemented and not released yet; step 5 is planned.
+Status: steps 1 to 4 are released in 1.0.0, the first release since 0.7.3 (the version numbers 0.8.0 and 0.9.0 below were development versions and never published); step 5 is planned.
 
 ## Threat model
 

@@ -54,7 +54,7 @@ The first `curl | zsh` necessarily trusts GitHub to serve the real `get.sh`; fro
 
 ### Update
 
-`airlock update` installs the latest release (or `airlock update v0.9.0` a specific one); in a git checkout it runs `git pull`. Once a day airlock checks in the background whether a newer release exists and the start banner says so. `AIRLOCK_UPDATE_CHECK=0` turns the check off.
+`airlock update` installs the latest release (or `airlock update v1.0.0` a specific one); in a git checkout it runs `git pull`. Once a day airlock checks in the background whether a newer release exists and the start banner says so. `AIRLOCK_UPDATE_CHECK=0` turns the check off.
 
 ### Tab completion
 
