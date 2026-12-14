@@ -7,7 +7,7 @@
 #   airlock shell <client>               mount and enter the sandboxed shell here
 #   airlock run <client> -- cmd          run one command inside the client sandbox
 #   airlock close <client>|-a            unmount one client or all
-#   airlock list                         list clients and mount state
+#   airlock list [--porcelain]           list clients and mount state (porcelain: for scripts, with minutes today)
 #   airlock compact <client>|-a          give the room of deleted files back to your disk (client closed)
 #   airlock tools <client>               show which tools are isolated or shared
 #   airlock isolate <client> <tool...>   keep a tool's config/login inside the workspace
@@ -1769,11 +1769,26 @@ cmd_compact() {   # client|-a
   compact_one $n
 }
 
-cmd_list() {
-  local b n
+# Minutes worked today, from the heartbeats in the volume (the workspace can
+# write them, so only lines that are plain numbers count). Empty if not mounted.
+minutes_today() {   # client
+  local f=$(mount_of $1)/.airlock/time/heartbeats-$(date +%Y-%m).log start
+  [[ -f $f && ! -L $f ]] || { print 0; return 0 }
+  zmodload -F zsh/datetime b:strftime
+  strftime -r -s start '%Y-%m-%d' $(date +%F)
+  LC_ALL=C awk -v s=$start -v e=$(( start + 86400 )) \
+    '/^[0-9]+$/ && $1 >= s && $1 < e { m[int($1 / 60)] = 1 } END { n = 0; for (k in m) n++; print n }' "$f" 2>/dev/null || print 0
+}
+
+cmd_list() {   # [--porcelain]: one line per client, name TAB open|closed TAB minutes today (open clients only)
+  local b n porcelain=
+  [[ ${1:-} == --porcelain ]] && porcelain=1
+  [[ -z ${1:-} || -n $porcelain ]] || die "usage: airlock list [--porcelain]"
   for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
     n=${${b:t}%.sparsebundle}
-    if is_mounted $n; then print -r -- "● $n  $(mount_of $n)"; else print -r -- "○ $n"; fi
+    if [[ -n $porcelain ]]; then
+      if is_mounted $n; then print -r -- "$n"$'\t'open$'\t'"$(minutes_today $n)"; else print -r -- "$n"$'\t'closed$'\t'; fi
+    elif is_mounted $n; then print -r -- "● $n  $(mount_of $n)"; else print -r -- "○ $n"; fi
   done
 }
 
@@ -2164,7 +2179,7 @@ main() {
     shell|sh)     cmd_shell "$@" ;;
     run)          cmd_run "$@" ;;
     close|c)      cmd_close "$@" ;;
-    list|ls)      cmd_list ;;
+    list|ls)      cmd_list "$@" ;;
     compact)      cmd_compact "$@" ;;
     tools|t)      cmd_tools "$@" ;;
     isolate)      cmd_isolate "$@" ;;

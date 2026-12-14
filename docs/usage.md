@@ -121,6 +121,26 @@ airlock autolock off
 
 When the screen locks, every mounted workspace is unmounted, so a Mac left open in a co-working space shows nothing of any client. Optionally also after N minutes without input (`AIRLOCK_LOCK_IDLE_MIN`). Unmounting is forced by default, which leaves open airlock shells without their folder; set `AIRLOCK_LOCK_FORCE=0` to only unmount idle volumes. Events go to `~/Library/Logs/airlock.log` and a macOS notification.
 
+### Menu bar
+
+`menubar/airlock.30s.sh` is a plugin for [SwiftBar](https://swiftbar.app) (or xbar) that shows in the menu bar what is decrypted right now:
+
+```
+🔓 acme 1h 20m                 one workspace open, hours worked today
+🔓 2 open 3h 05m               several, hours summed
+🔒                             everything locked
+```
+
+The menu lists the open workspaces with today's hours (open a terminal, close), the closed ones (click to open) and **Lock all** (`airlock close --all`). If something cannot be closed because a program still uses the volume, a notification says so; force it in a terminal with `airlock close -f`. It refreshes every 30 seconds and reads `airlock list --porcelain`, which is also there for your own scripts (`client TAB open|closed TAB minutes today`).
+
+Install: `brew install --cask swiftbar`, choose a plugin folder, then link the plugin into it:
+
+```zsh
+ln -s ~/.local/share/airlock/current/menubar/airlock.30s.sh ~/SwiftBar/   # or your plugin folder; from a checkout: <checkout>/menubar/
+```
+
+The plugin finds airlock at `~/.local/bin/airlock` (`AIRLOCK_BIN` to change it) and adds Homebrew's folders to its `PATH`, so `op` and `bw` work when a volume password comes from a password manager.
+
 ## Logins, tools and secrets per client
 
 Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Tools that store their token in the macOS keychain (Claude Code, `gh`) write to the client's own keychain, see below. One exception: Docker Desktop's `credsStore: desktop` in `~/.docker/config.json` goes through Docker Desktop outside the sandbox; remove that line in the client's config to keep `docker login` per client.

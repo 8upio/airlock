@@ -65,6 +65,8 @@ _airlock() {
       fi ;;
     compact)
       _airlock_clients; compadd -- -a --all ;;
+    list|ls)
+      (( CURRENT == 3 )) && compadd -- --porcelain ;;
     scan)
       case $CURRENT in
         3) _airlock_clients ;;

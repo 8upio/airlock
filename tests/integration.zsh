@@ -304,6 +304,14 @@ zsh $A tools ci-a >/dev/null 2>&1 && ok "airlock tools" || bad "airlock tools"
 zsh $A share ci-a clipboard >/dev/null 2>&1 && zsh $A profile ci-a | grep -q pasteboard && bad "share clipboard removes the deny" || ok "share clipboard removes the deny"
 zsh $A isolate ci-a clipboard >/dev/null 2>&1
 
+print "== list for scripts (menu bar)"
+hb=$ra/.airlock/time/heartbeats-$(date +%Y-%m).log
+inside "mkdir -p $ra/.airlock/time && { date +%s; echo \$(( \$(date +%s) - 120 )); echo junk; echo 99999999999999; } >> $hb" >/dev/null 2>&1
+out=$(zsh $A list --porcelain 2>&1)
+[[ $out == *$'ci-a\topen\t'<->* ]] && ok "list --porcelain: an open client with minutes today" || bad "list --porcelain: an open client with minutes today ($out)"
+m=${${(M)${(f)out}:#ci-a$'\t'*}##*$'\t'}
+[[ $m == <-> ]] && (( m >= 2 && m < 1440 )) && ok "list --porcelain counts today's heartbeats and nothing that is not a time of today ($m)" || bad "list --porcelain counts today's heartbeats only ($m)"
+
 print "== release signature"
 sg=$(mktemp -d); cp -R ${A:h:h} $sg/repo
 # the copy gets a key of its own in place of the real release key (airlock takes the first key in the file)
