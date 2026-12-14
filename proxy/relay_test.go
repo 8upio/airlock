@@ -206,3 +206,30 @@ func TestRelayOnlyServesWhereNoWorkspaceCanWrite(t *testing.T) {
 		t.Fatal("served without knowing the home")
 	}
 }
+
+func TestRelayCountsFoldersOtherClientsShare(t *testing.T) {
+	rg := newRelayRig(t)
+	shared := filepath.Join(rg.base, "tool")
+	os.Mkdir(shared, 0o700)
+	target := filepath.Join(shared, "d.sock")
+	echoServer(t, target)
+	state := filepath.Join(rg.base, "state")
+	os.Mkdir(state, 0o700)
+	relayUnsafeDir = state
+	defer func() { relayUnsafeDir = "" }()
+	os.WriteFile(rg.rules, []byte("socket "+target+"\n"), 0o644)
+	rg.r.sync(relayTargets(rg.rules))
+	offered := filepath.Join(rg.dir, "d.sock")
+	if got := ask(offered, "a"); got != "pong:a" {
+		t.Fatalf("before any client shares the folder: %q", got)
+	}
+	// another client starts a session that can write to that folder
+	os.WriteFile(filepath.Join(state, "other.rw"), []byte(shared+"\n"), 0o600)
+	if got := ask(offered, "a"); got != "" {
+		t.Fatalf("still served although a session can write there now: %q", got)
+	}
+	rg.r.sync(relayTargets(rg.rules))
+	if _, err := os.Lstat(offered); err == nil {
+		t.Fatal("still offered after the next look at the list")
+	}
+}

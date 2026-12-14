@@ -36,13 +36,39 @@ import (
 // can write wherever you can outside /Users and /Volumes (the profile allows by
 // default), so the rule is positive: under your real home (relayHome), and
 // there not under a folder a workspace can write to (relayUnsafe: the client
-// volumes, airlock's own state, tools this client shares read-write). Anywhere
+// volumes, airlock's own state; relayUnsafeDir: tools any client shares read-write). Anywhere
 // a session can write it could swap the listed name for a link, or hard-link
 // another socket under it, between our check and our connect. Where it cannot
 // write, neither the name nor a folder above it can change under us.
 // Compared without case: the usual macOS volume does not tell /TMP from /tmp.
 var relayHome = ""
 var relayUnsafe []string
+
+// relayUnsafeDir holds one file per client (<client>.rw) with the folders of
+// your home that this client's sessions can write to: tools it shares
+// read-write. airlock writes the file before it starts a session, so it is read
+// again for every decision: a client opened later counts as well.
+var relayUnsafeDir = ""
+
+func relayUnsafeNow() []string {
+	out := append([]string{}, relayUnsafe...)
+	if relayUnsafeDir == "" {
+		return out
+	}
+	files, _ := filepath.Glob(filepath.Join(relayUnsafeDir, "*.rw"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(l, "/") {
+				out = append(out, l)
+			}
+		}
+	}
+	return out
+}
 
 type listFlag []string
 
@@ -97,7 +123,7 @@ func relayAllowed(target string) error {
 	if relayHome == "" || !under(real, relayHome) || strings.EqualFold(real, relayHome) {
 		return fmt.Errorf("outside your home, where a workspace can write: reachable from the next start on")
 	}
-	for _, d := range relayUnsafe {
+	for _, d := range relayUnsafeNow() {
 		if under(real, d) {
 			return fmt.Errorf("in a folder a workspace can write to (%s): reachable from the next start on", d)
 		}
@@ -213,11 +239,12 @@ func cmdRelay(args []string) error {
 	home := fs.String("home", "", "your real home, resolved: only sockets below it are served")
 	var unsafe listFlag
 	fs.Var(&unsafe, "unsafe", "a folder a workspace can write to (repeatable)")
+	unsafeDir := fs.String("unsafe-dir", "", "folder with <client>.rw files: more such folders, read every time")
 	check := fs.String("check", "", "only say whether this path would be served, and why not")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	relayHome, relayUnsafe = *home, unsafe
+	relayHome, relayUnsafe, relayUnsafeDir = *home, unsafe, *unsafeDir
 	if *check != "" {
 		return relayAllowed(*check)
 	}

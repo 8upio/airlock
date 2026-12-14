@@ -36,7 +36,7 @@ cleanup() {
   zsh $A close -f -a &>/dev/null
   local n
   for n in ci-a ci-b ci-c; do security delete-generic-password -s airlock -a $n &>/dev/null; done
-  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N)
+  rm -rf -- "$HOME/Airlock-ci" "$HOME/clients-ci" "$HOME/.config/airlock/state"/ci-[abc].sums(N) "$HOME/.config/airlock/state"/ci-[abc].scan(N) "$HOME/.config/airlock/state"/ci-[abc].proxy.*(N) "$HOME/.config/airlock/state"/ci-[abc].rw*(N) "$HOME/.config/airlock/state"/ci-[abc].relay.pid(N)
   rm -rf -- "$HOME/airlock-ci-outside"
   kill ${usock_pid:-} ${tsock_pid:-} 2>/dev/null
   rm -f -- "$HOME/airlock-ci.sock" /private/tmp/airlock-ci.sock /private/tmp/airlock-ci-link.sock /private/tmp/airlock-ci-x.sock "$HOME/airlock-ci-secret.txt"
@@ -188,6 +188,10 @@ if [[ $(nc -U $usock </dev/null 2>/dev/null) == pong && $(nc -U $tsock </dev/nul
   [[ $out == pong ]] && ok "a socket listed while a session runs is reachable in it at once (through .airlock/run)" || bad "a socket listed while a session runs is reachable in it at once: ${${out//$'\n'/ | }[1,300]}"
   expect "the workspace cannot put a socket of its own in that place" no "rm $ra/.airlock/run/airlock-ci.sock || mv $ra/.airlock/run/airlock-ci.sock $ra/.airlock/run/x || : >$ra/.airlock/run/y"
   expect "docker is pointed at the place where its socket would be offered" yes "[ \"\$DOCKER_HOST\" = unix://$ra/.airlock/run/docker.sock ]"
+  # another client shares, read-write, the folder the socket lies in: its sessions could swap the name
+  print -r -- $HOME >$HOME/.config/airlock/state/ci-b.rw
+  expect "a socket in a folder another client can write to is no longer served" no "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null | grep pong"
+  rm -f $HOME/.config/airlock/state/ci-b.rw
   zsh $A net ci-a socket remove $usock >/dev/null 2>&1
   sleep 2.5
   expect "and taking it off the list closes it for running sessions" no "nc -U $ra/.airlock/run/airlock-ci.sock </dev/null | grep pong"
