@@ -27,7 +27,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/bin/airlock share/bin/claude share/completions/_airlock get.sh install.sh raycast/*.sh menubar/*.sh scripts/build-proxy; do
+          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/bin/airlock share/bin/claude share/completions/_airlock get.sh install.sh raycast/*.sh menubar/build.zsh scripts/build-proxy; do
             zsh -n "$f"
           done
 
@@ -149,7 +149,7 @@ jobs:
           key=$(grep -m1 '^ssh-' share/release-key.pub || true)
           grep -q "^RELEASE_KEY=\"$key\"" get.sh || { echo "get.sh and share/release-key.pub disagree"; exit 1; }
           echo "v$v" > "$d/VERSION"
-          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh "$d"/menubar/*.sh "$d"/libexec/airlock-proxy-*
+          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh "$d"/libexec/airlock-proxy-*
           tar -C dist -czf dist/airlock.tar.gz "airlock-$v"
           cp dist/airlock.tar.gz "dist/airlock-$v.tar.gz"
           (cd dist && sha256sum airlock.tar.gz > airlock.tar.gz.sha256 && sha256sum "airlock-$v.tar.gz" > "airlock-$v.tar.gz.sha256")

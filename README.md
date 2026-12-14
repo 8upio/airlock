@@ -65,7 +65,7 @@ Before you rely on it, keep the volume password somewhere besides this Mac's key
 - **`airlock net`.** Per client, only listed hosts are reachable, through a proxy outside the sandbox. Modes `log`, `ask` and `enforce`; `airlock net acme learn` builds the list from what was used, and the start banner says when the log has enough for it. Opt-in for now. [Details](docs/network.md)
 - **`airlock time`.** Active hours per client from the workspace shells, with notes and CSV export for invoicing. [Details](docs/usage.md#time-tracking)
 - **Auto-lock.** `airlock autolock on` unmounts every client when the screen locks. [Details](docs/usage.md#auto-lock)
-- **Menu bar.** A SwiftBar/xbar plugin shows which clients are decrypted right now and today's hours, with **Lock all** one click away. [Details](docs/usage.md#menu-bar)
+- **Menu bar.** A small native app (`airlock menubar install`) shows which clients are decrypted right now and today's hours, with **Lock all** one click away. [Details](docs/usage.md#menu-bar)
 - **Claude Code knows where it is.** `claude` inside a workspace starts with a briefing on what is closed and which command of yours opens it, so the agent asks instead of working around the sandbox. [Details](docs/usage.md#claude-code-knows-where-it-is)
 
 airlock is a zsh script without dependencies; only network control uses a small Go program. Releases are signed, and `airlock update` installs nothing that fails the check. It is macOS only.

@@ -20,6 +20,7 @@
 #   airlock secret export|import <file>  passphrase-encrypted recovery file of all volume passwords
 #   airlock time <client> [today|YYYY-MM] [--csv] [--round 15]   worked hours per day
 #   airlock autolock on|off|status       lock all workspaces when the screen locks
+#   airlock menubar install|uninstall|status   menu bar app: open workspaces, hours today, lock all
 #   airlock update [vX.Y.Z]              update airlock
 #   airlock profile <client>             print the generated Seatbelt profile
 #   airlock doctor                       check dependencies and config
@@ -1981,6 +1982,7 @@ cmd_update() {
     mv ${src[1]} "$prefix/$version"
     ln -sfn "$prefix/$version" "$prefix/current"
     info "installed $version"
+    [[ -f $MENUBAR_PLIST ]] && info "the menu bar app is still the old build: airlock menubar install"
   ) || rc=$?
   rm -rf $tmp "$prefix"/*.old.$$(N)
   (( rc == 0 )) || return $rc
@@ -2080,6 +2082,65 @@ PLIST
       fi ;;
     tick) cmd_autolock_tick ;;
     *) die "usage: airlock autolock on|off|status" ;;
+  esac
+}
+
+# ---------- menu bar app ----------------------------------------------------
+#
+# menubar/*.swift, built on this Mac by menubar/build.zsh (a local build has no
+# quarantine flag, so no notarization is needed), installed to ~/Applications
+# and started at login by a LaunchAgent. It only calls the airlock CLI.
+
+MENUBAR_LABEL=io.8up.airlock.menubar
+MENUBAR_PLIST=$HOME/Library/LaunchAgents/$MENUBAR_LABEL.plist
+MENUBAR_APP=$HOME/Applications/airlock.app
+
+cmd_menubar() {
+  local bin=$HOME/.local/bin/airlock
+  [[ -x $bin ]] || bin=$AIRLOCK_SELF
+  case ${1:-status} in
+    install|on)
+      local src=${AIRLOCK_SELF:h:h}/menubar
+      [[ -r $src/main.swift ]] || die "the source of the menu bar app is missing ($src)"
+      xcrun --sdk macosx -f swiftc &>/dev/null || die "building the menu bar app needs the Command Line Tools: xcode-select --install"
+      [[ -L $MENUBAR_APP || -L ${MENUBAR_APP:h} ]] && die "$MENUBAR_APP must not be a symlink"
+      info "building the menu bar app (a minute)"
+      launchctl bootout gui/$UID "$MENUBAR_PLIST" &>/dev/null || true
+      zsh "$src/build.zsh" "${MENUBAR_APP:h}" >/dev/null || die "the build failed"
+      mkdir -p "${MENUBAR_PLIST:h}"
+      cat >"$MENUBAR_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$MENUBAR_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$MENUBAR_APP/Contents/MacOS/airlock-menubar</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>AIRLOCK_BIN</key><string>$bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>WorkingDirectory</key><string>/</string>
+</dict>
+</plist>
+PLIST
+      launchctl bootstrap gui/$UID "$MENUBAR_PLIST" || die "launchctl bootstrap failed"
+      info "menu bar app installed: $MENUBAR_APP, starts at login. Off: airlock menubar uninstall" ;;
+    uninstall|off)
+      launchctl bootout gui/$UID "$MENUBAR_PLIST" &>/dev/null || true
+      rm -f "$MENUBAR_PLIST"
+      [[ -d $MENUBAR_APP && ! -L $MENUBAR_APP ]] && rm -rf -- "$MENUBAR_APP"
+      info "menu bar app removed" ;;
+    status)
+      if launchctl print gui/$UID/$MENUBAR_LABEL &>/dev/null; then
+        info "menu bar app is running ($MENUBAR_APP, version $(defaults read "$MENUBAR_APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || print '?'))"
+      elif [[ -f $MENUBAR_PLIST ]]; then
+        info "menu bar app is installed but not running (quit from its menu). Start: airlock menubar install"
+      else
+        info "menu bar app is not installed (airlock menubar install)"
+      fi ;;
+    *) die "usage: airlock menubar install|uninstall|status" ;;
   esac
 }
 
@@ -2190,6 +2251,7 @@ main() {
     secret)       cmd_secret "$@" ;;
     time)         cmd_time "$@" ;;
     autolock)     cmd_autolock "$@" ;;
+    menubar)      cmd_menubar "$@" ;;
     update)       cmd_update "$@" ;;
     verify)       (( $# == 2 )) || die "usage: airlock verify <airlock.tar.gz> <airlock.tar.gz.sig>"
                   [[ -n $(release_key) ]] || die "this version carries no release key"

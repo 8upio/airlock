@@ -39,6 +39,7 @@ _airlock() {
     'net:which hosts a workspace may reach (mode, allow, deny, log, learn, watch)'
     'time:worked hours per day'
     'autolock:lock workspaces on screen lock (on|off|status)'
+    'menubar:menu bar app (install|uninstall|status)'
     'update:update airlock'
     'profile:print the Seatbelt profile'
     'doctor:check dependencies and config'
@@ -109,6 +110,8 @@ _airlock() {
       fi ;;
     autolock)
       (( CURRENT == 3 )) && compadd on off status ;;
+    menubar)
+      (( CURRENT == 3 )) && compadd install uninstall status ;;
     update)
       (( CURRENT == 3 )) && _message 'version tag, e.g. v0.6.0 (default: latest)' ;;
     new)

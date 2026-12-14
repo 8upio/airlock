@@ -12,7 +12,7 @@ Everything is plain zsh with no dependencies, except `airlock-proxy` (`proxy/`, 
 
 ```zsh
 # syntax (CI: both workflows)
-for f in bin/airlock share/*.zsh share/bin/* share/completions/_airlock get.sh install.sh raycast/*.sh menubar/*.sh tests/*.zsh; do zsh -n "$f"; done
+for f in bin/airlock share/*.zsh share/bin/* share/completions/_airlock get.sh install.sh raycast/*.sh menubar/build.zsh tests/*.zsh; do zsh -n "$f"; done
 # smoke test, runs anywhere (CI: release.yml on ubuntu)
 zsh bin/airlock help >/dev/null && zsh bin/airlock version
 mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generated Seatbelt profile
@@ -20,7 +20,7 @@ mkdir -p "$HOME/clients/ci" && zsh bin/airlock profile ci   # prints the generat
 zsh tests/scan.zsh
 # commands inside a workspace that need no volume (CI: test.yml)
 zsh tests/workspace.zsh
-# the menu bar plugin against a stand-in airlock (CI: test.yml)
+# the menu bar app: its model against fixed input, and that it builds (Mac with Command Line Tools; CI: test.yml)
 zsh tests/menubar.zsh
 # the network proxy: Go tests run anywhere; build-proxy writes libexec/ (git-ignored), needed by the integration tests
 (cd proxy && gofmt -l . && go vet ./... && go test ./...)
@@ -42,7 +42,7 @@ zsh tests/integration.zsh
 - `share/scan.zsh`: repository scan (F7). Used in three places: sourced inside the workspace (`al scan`, banner count), sourced by `bin/airlock` for `_al_scan_status` / `_al_scan_print`, and its collecting part `_al_scan_raw` is run by `airlock scan` **inside** the client's sandbox. Approvals live in `~/.config/airlock/state/<client>.scan`; the workspace only gets the read-only copy `.airlock/zsh/scan-approved`.
 - `proxy/`: `airlock-proxy` (F6). One process per workspace session, started by `net_start` outside the sandbox; `rules.go` reads `<client>/.airlock/network` plus `share/network.defaults`, `proxy.go` decides and forwards, `main.go` has the subcommands (`serve`, `ctl` for the control socket, `connect` for ssh inside the sandbox, `check`). `relay.go` (`relay`) is a second, separate process per mounted client that offers listed Unix sockets under `<client>/.airlock/run` to sessions that are already running (`relay_start` / `relay_stop`; it listens on the volume, so `do_unmount` stops it first). The zsh side is the section "network (F6)" in `bin/airlock` (`net_mode`, `net_start`, `cmd_net`). The mode is parsed twice, in zsh (`net_mode`) and in Go (`loadRules`): keep them in step, both read anything unclear as `enforce`.
 - `share/tools.conf`: tool registry (`name default kind paths`), overridable via `~/.config/airlock/tools.conf`.
-- `share/completions/_airlock`: zsh completion, `get.sh` / `install.sh`: installers, `raycast/`: Raycast script commands, `menubar/`: SwiftBar/xbar plugin (reads `airlock list --porcelain`, acts through `airlock open/close`; keep the porcelain format stable).
+- `share/completions/_airlock`: zsh completion, `get.sh` / `install.sh`: installers, `raycast/`: Raycast script commands, `menubar/`: native menu bar app in Swift (`Model.swift` parsing and titles, `main.swift` AppKit), built on the user's Mac by `menubar/build.zsh` via `airlock menubar install`, never in `$TMPDIR` since it runs outside the sandbox. It reads `airlock list --porcelain` and acts only through `airlock open/close/time`: keep the porcelain format stable.
 
 ### Start of a workspace shell (`sandbox_exec`)
 

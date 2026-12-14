@@ -123,23 +123,25 @@ When the screen locks, every mounted workspace is unmounted, so a Mac left open 
 
 ### Menu bar
 
-`menubar/airlock.30s.sh` is a plugin for [SwiftBar](https://swiftbar.app) (or xbar) that shows in the menu bar what is decrypted right now:
+A small native app shows in the menu bar what is decrypted right now:
 
 ```
-🔓 acme 1h 20m                 one workspace open, hours worked today
-🔓 2 open 3h 05m               several, hours summed
-🔒                             everything locked
+🔒                    everything locked (the lock alone)
+🔓 acme 1h 20m        one workspace open, hours worked today
+🔓 2 open 3h 05m      several, hours summed
 ```
 
-The menu lists the open workspaces with today's hours (open a terminal, close), the closed ones (click to open) and **Lock all** (`airlock close --all`). If something cannot be closed because a program still uses the volume, a notification says so; force it in a terminal with `airlock close -f`. It refreshes every 30 seconds and reads `airlock list --porcelain`, which is also there for your own scripts (`client TAB open|closed TAB minutes today`).
+Its menu lists the open workspaces with today's hours (open a terminal, hours today, close), the closed ones (click to open) and **Lock all** (`airlock close --all`). If something cannot be closed because a program still uses the volume, a notification says so; force it in a terminal with `airlock close -f`. It refreshes every 30 seconds, when you open the menu, and at once when a volume is mounted or unmounted.
 
-Install: `brew install --cask swiftbar`, choose a plugin folder, then link the plugin into it:
-
-```zsh
-ln -s ~/.local/share/airlock/current/menubar/airlock.30s.sh ~/SwiftBar/   # or your plugin folder; from a checkout: <checkout>/menubar/
+```
+airlock menubar install     # build it on this Mac, put it in ~/Applications, start it now and at login
+airlock menubar status
+airlock menubar uninstall
 ```
 
-The plugin finds airlock at `~/.local/bin/airlock` (`AIRLOCK_BIN` to change it) and adds Homebrew's folders to its `PATH`, so `op` and `bw` work when a volume password comes from a password manager.
+`install` compiles the Swift source in `menubar/` with the Command Line Tools (`xcode-select --install` if they are missing). A build made on your own Mac carries no quarantine flag, so it needs no download signature. After `airlock update`, run `airlock menubar install` again to rebuild it.
+
+The app only calls the airlock CLI: `airlock list --porcelain` (also there for your own scripts: `client TAB open|closed TAB minutes today`), `open`, `close`, `time`.
 
 ## Logins, tools and secrets per client
 

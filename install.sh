@@ -3,7 +3,7 @@
 set -e
 here=${0:A:h}
 mkdir -p ~/.local/bin ~/.config/airlock
-chmod +x "$here/bin/airlock" "$here"/raycast/*.sh "$here"/menubar/*.sh
+chmod +x "$here/bin/airlock" "$here"/raycast/*.sh
 ln -sf "$here/bin/airlock" ~/.local/bin/airlock
 [[ -e ~/.config/airlock/config ]] || cp "$here/config.example" ~/.config/airlock/config
 if ! ls "$here"/libexec/airlock-proxy-* &>/dev/null; then
