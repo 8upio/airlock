@@ -79,7 +79,7 @@ _al_info() {
   print -r -- "You are running inside an airlock workspace for the client \"$c\": a macOS sandbox around one encrypted volume. The user works for several clients and keeps them apart this way."
   print -r -- "Workspace: $root (repos in $root/repos). HOME is $HOME, a home of this client's own, not the user's real one."
   print -r -- ""
-  print -r -- "You cannot change what is closed, and you must not look for a way around it. The commands marked OUTSIDE only work in a normal terminal outside the workspace: the user has to run them, and they take effect in the next airlock shell. When something fails for one of the reasons below, tell the user the exact command and what it opens up."
+  print -r -- "You cannot change what is closed, and you must not look for a way around it. The commands marked OUTSIDE only work in a normal terminal outside the workspace: the user has to run them. They take effect in the next airlock shell, or at once when the user types 'airlock reload' in the workspace shell. That restarts the shell and ends this session (it continues with: claude --continue), so you cannot run it yourself. When something fails for one of the reasons below, tell the user the exact command and what it opens up."
   print -r -- ""
   print -r -- "- Files outside the workspace cannot be read (\"Operation not permitted\"): the user's real home, other clients, other volumes.${extra:+ Readable in addition: ${(j:, :)extra}.} For one more folder, read-only, the user adds its path to $root/.airlock/allow-read (OUTSIDE)."
   if [[ $(_al_mode clipboard) == shared* ]]; then
@@ -105,7 +105,7 @@ _al_info() {
   print -r -- "- $root/.airlock is read-only for you, except home, claude, tmp and the time log."
   (( ${#l} >= 5 )) && print -r -- "- Volume: ${l[3]} used, ${l[4]} free (${l[5]}). When it fills up, tools fail in odd ways; 'airlock space' lists the largest folders, build caches can be deleted."
   print -r -- ""
-  print -r -- "Commands that work here: airlock info (this text, current), status, space, net, scan, env, key, time, note. Not here: close, compact, tools, share, isolate, secret, update."
+  print -r -- "Commands that work here: airlock info (this text, current), status, space, net, scan, env, key, time, note. Only typed by the user into the workspace shell: airlock reload. Not here: close, compact, tools, share, isolate, secret, update."
 }
 
 _al_status() {
@@ -221,6 +221,15 @@ airlock() {
     status|st) _al_status ;;
     space|du) _al_space ;;
     info) _al_info ;;
+    reload)
+      # A running sandbox cannot be widened. The process outside that started
+      # this shell waits for this exit code and starts a new one in its place.
+      if [[ ! -o interactive ]]; then
+        print "airlock reload restarts the workspace shell, so it only works typed into that shell (not from a program or an agent: it would end with the shell). It ends what runs in the shell; Claude Code continues afterwards with: claude --continue"
+        return 1
+      fi
+      print -r -- $PWD >|$AIRLOCK_ROOT/.airlock/tmp/.reload-cwd 2>/dev/null
+      exit 87 ;;
     each)
       (( $# )) || { print "usage: airlock each <command…>"; return 1 }
       local r
@@ -305,6 +314,7 @@ airlock commands in this workspace:
   net               network mode, allowed hosts, what was refused
   env               workspace, isolated/shared tools, secret names
   info              what is closed in this workspace and which command outside opens it
+  reload            start this shell again with what you changed outside (tools, sockets, network)
   space             how full the volume is and the largest folders in it
   banner            show the start banner again
 Everything else (close, tools, secret, update, …): run airlock in a normal terminal.
@@ -318,7 +328,7 @@ _airlock_ws_complete() {
   if (( CURRENT == 2 )); then
     local -a c=('pull:pull all repos' 'fetch:fetch all repos' 'status:repo overview' 'each:run in every repo'
       'clone:clone into repos/' 'cd:jump to a repo' 'note:log what you did' 'time:hours worked'
-      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'info:what is closed here and what opens it' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
+      'key:SSH public key' 'scan:files that run code by themselves' 'net:allowed hosts and what was refused' 'env:workspace settings' 'info:what is closed here and what opens it' 'reload:start this shell again with the current settings' 'space:largest folders in the volume' 'banner:start banner' 'help:help')
     _describe -t commands 'airlock' c
   elif [[ ${words[2]} == (cd|scan) ]]; then
     local -a r=(${${(f)"$(_al_repos)"}#$AIRLOCK_ROOT/repos/})

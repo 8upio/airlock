@@ -63,5 +63,8 @@ out=$(run_claude -p "what is here")
 out=$(PATH=$tmp/wsbin:/usr/bin:/bin $tmp/wsbin/claude 2>&1); rc=$?
 [[ $rc == 127 && $out == *"not installed"* ]] && ok "without a real claude it says so and does not call itself" || bad "without a real claude: rc=$rc $out"
 
+out=$($tmp/wsbin/airlock reload); rc=$?
+[[ $rc == 1 && $out == *"only works typed into that shell"* && ! -e $AIRLOCK_ROOT/.airlock/tmp/.reload-cwd ]] && ok "airlock reload from a program explains itself and restarts nothing" || bad "airlock reload from a program: rc=$rc $out"
+
 print "\n$pass passed, $failed failed"
 (( failed == 0 ))

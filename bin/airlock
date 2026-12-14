@@ -541,6 +541,11 @@ path=($AIRLOCK_ROOT/.airlock/bin ${path:#$AIRLOCK_ROOT/.airlock/bin})
 PROMPT="%F{208}[airlock:$AIRLOCK]%f $PROMPT"
 hash -d ws=$AIRLOCK_ROOT repos=$AIRLOCK_ROOT/repos
 cd -q $AIRLOCK_ROOT 2>/dev/null
+# after 'airlock reload': back to the folder the shell was in
+if [[ -f $AIRLOCK_ROOT/.airlock/tmp/.reload-cwd && ! -L $AIRLOCK_ROOT/.airlock/tmp/.reload-cwd ]]; then
+  cd -q -- "$(<$AIRLOCK_ROOT/.airlock/tmp/.reload-cwd)" 2>/dev/null
+  rm -f $AIRLOCK_ROOT/.airlock/tmp/.reload-cwd
+fi
 if [[ $AIRLOCK_TIME != 0 ]]; then
   # A separate process started from a string: it must not inherit this rc
   # file's descriptor or a cwd on the volume, or the volume stays busy.
@@ -1096,7 +1101,7 @@ net_stop() {   # client: ends its proxies (after the volume is gone)
 }
 
 # Starts the proxy of this session and sets NET_PORT and NET_TOKEN. The proxy
-# ends when this process ($$, which becomes the sandboxed command) is gone. It
+# ends when this process (which becomes the sandboxed command) is gone. It
 # runs in / and keeps no file of the volume open, so it never blocks unmount.
 net_start() {   # client
   local name=$1 mode=$(net_mode $1) a=$(mount_of $1)/.airlock
@@ -1107,9 +1112,10 @@ net_start() {   # client
   In a checkout: scripts/build-proxy (needs Go). To start without network control: airlock net $name mode off"
   mkdir -p "$STATE_DIR"
   local out=$(priv_tmp $name.net) line= i errlog=$AIRLOCK_LOG d=$(net_defaults)
+  zmodload zsh/system; local pid=${sysparams[pid]}   # not $$: an airlock shell runs in a child of the process that waits for a reload
   { : >>"$errlog" } 2>/dev/null || errlog=/dev/null
   local -a opt=(--client $name --rules "$a/network" --mode $mode --log "$a/net.log"
-                --socket "$STATE_DIR/$name.proxy.$$.sock" --parent $$ --airlock "$AIRLOCK_SELF"
+                --socket "$STATE_DIR/$name.proxy.$pid.sock" --parent $pid --airlock "$AIRLOCK_SELF"
                 --ask-timeout "${AIRLOCK_NET_ASK_TIMEOUT}s")
   [[ -n $d ]] && opt+=(--defaults "$d")
   [[ $AIRLOCK_NET_DIALOG == 0 ]] && opt+=(--dialog=false)
@@ -1188,7 +1194,7 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
       net_drop mode
       net_save $n $lines "mode $1"
       info "network mode of $n: $1"
-      if [[ $mode == off || $1 == off ]]; then info "takes effect in the next airlock shell/open for $n"
+      if [[ $mode == off || $1 == off ]]; then info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it"
       else info "open shells of $n use it from now on"; fi
       [[ $1 != off && -z $bin ]] && warn "airlock-proxy is missing ($(proxy_path)): $n will not start until it is there. In a checkout: scripts/build-proxy"
       return 0 ;;
@@ -1217,7 +1223,7 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
         [[ -n $del ]] || lines+=("port $x")
       done
       net_save $n $lines
-      info "takes effect in the next airlock shell/open for $n" ;;
+      info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it" ;;
     socket)
       local del=
       [[ ${1:-} == (remove|rm) ]] && { del=1; shift }
@@ -1228,7 +1234,7 @@ cmd_net() {   # client [list | mode M | allow H... | deny H... | remove H... | p
         [[ -n $del ]] || lines+=("socket $x")
       done
       net_save $n $lines
-      info "takes effect in the next airlock shell/open for $n" ;;
+      info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it" ;;
     log)
       local log=$a/net.log
       [[ -f $log && ! -L $log ]] || { info "nothing recorded yet for $n"; return 0 }
@@ -1480,7 +1486,22 @@ cmd_open() {
   [[ $(net_mode $n) == ask && -n $(proxy_bin) ]] && open_terminal $n watch
   return 0
 }
-cmd_shell() { local n=${1:-}; valid_name $n; do_mount $n; sandbox_exec $n "$AIRLOCK_SHELL" -l }
+# The shell runs in a child, so that 'airlock reload' inside (exit code 87) can
+# have it started again right here with the tools, profile and network as they
+# are set now: a running sandbox cannot be widened, a new one can be made. What
+# gets opened is still decided outside; reload only applies it.
+RELOAD_RC=87
+cmd_shell() {
+  local n=${1:-} rc; valid_name $n
+  trap ':' INT QUIT      # Ctrl-C belongs to the shell inside, not to this waiting process
+  while :; do
+    do_mount $n
+    rc=0
+    ( sandbox_exec $n "$AIRLOCK_SHELL" -l ) || rc=$?
+    (( rc == RELOAD_RC )) || return $rc
+    info "reloading $n with the settings as they are now"
+  done
+}
 
 cmd_run() {
   local n=${1:-}; valid_name $n; shift
@@ -1580,7 +1601,7 @@ set_mode() {   # client mode tool...
   save_ws $n
   control_trust $n
   ensure_layout $n
-  info "takes effect in the next airlock shell/open for $n"
+  info "takes effect in the next airlock shell/open for $n, or with 'airlock reload' in a shell of it"
 }
 
 cmd_isolate() {

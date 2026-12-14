@@ -94,6 +94,7 @@ In an airlock shell, `airlock` (short: `al`) works on the current workspace:
 | `airlock status` | branch, uncommitted changes (●), ahead (↑) / behind (↓), last commit per repo |
 | `airlock space` | how full the volume is and its largest folders (caches first) |
 | `airlock info` | what is closed in this workspace and which command outside opens it (also what Claude Code is told) |
+| `airlock reload` | start this shell again, in the same window and folder, with what you changed outside (tools, sockets, network mode) |
 | `airlock each <cmd>` | run a command in every repo, e.g. `airlock each git switch main` |
 | `airlock clone <url \| owner/repo> [dir]` | clone into `repos/` and cd there; `owner/repo` goes through `gh` with the workspace's login (GHE: set `GH_HOST` in `secrets.env`) |
 | `airlock clone --org <owner> [--match x]` | clone every repo of an org that is not in `repos/` yet, 4 at a time, archived repos skipped |
@@ -117,6 +118,8 @@ Every interactive airlock shell starts with the AIRLOCK logo and a status block:
 ### Claude Code knows where it is
 
 Inside a workspace, `claude` starts with a short briefing: that it runs in an airlock, what is closed right now (clipboard, Docker and other sockets, hosts, files outside, logins) and which command of yours opens it. When something fails because of the sandbox, the agent tells you that command and what it opens up, and does not try to get around it. The briefing is made at every start from the state of the workspace; `airlock info` inside prints it. It is read-only for the workspace, and changes nothing by itself: opening something stays your step, outside. `AIRLOCK_CLAUDE_BRIEF=0` in the config turns it off.
+
+A running sandbox cannot be widened, so what you open outside (`airlock share`, `airlock net … socket`, a network mode) reaches a shell only when it starts. `airlock reload`, typed into the workspace shell, does that in place. It ends what runs in that shell; Claude Code goes on with `claude --continue`.
 
 ### Disk space
 

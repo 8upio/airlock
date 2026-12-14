@@ -480,6 +480,25 @@ out=$(inside "PATH=\$PATH:$ra/fakebin claude" 2>&1)
 [[ $out == "--append-system-prompt" ]] && ok "claude started inside gets the briefing" || bad "claude started inside gets the briefing: ${${out//$'\n'/ | }[1,300]}"
 rm -rf $ra/fakebin
 
+print "== reload"
+# a stand-in for the shell: notes what it sees, asks for a reload the first time
+print -r -- '#!/bin/sh
+n=$(wc -l <"$AIRLOCK_ROOT/reload.log" 2>/dev/null || echo 0)
+airlock info | grep -o "Clipboard: [a-z]*" >>"$AIRLOCK_ROOT/reload.log"
+[ "$n" -eq 0 ] || exit 0
+sleep 8
+exit 87' >$ra/fakeshell; chmod +x $ra/fakeshell
+rm -f $ra/reload.log
+( while [[ ! -s $ra/reload.log ]]; do sleep 0.3; done; zsh $A share ci-a clipboard >/dev/null 2>&1 ) &
+watcher=$!
+out=$(AIRLOCK_SHELL=$ra/fakeshell T 120 zsh $A shell ci-a </dev/null 2>&1); rc=$?
+wait $watcher 2>/dev/null
+[[ $rc == 0 && $(<$ra/reload.log) == "Clipboard: closed"$'\n'"Clipboard: open" ]] && ok "airlock reload starts the shell again, with what was opened outside in the meantime" || bad "airlock reload starts the shell again with the new settings: rc=$rc log=${$(<$ra/reload.log 2>/dev/null)//$'\n'/ | } out=${${out//$'\n'/ | }[1,300]}"
+zsh $A isolate ci-a clipboard >/dev/null 2>&1
+T 60 zsh $A run ci-a -- /bin/sh -c 'exit 87' </dev/null >/dev/null 2>&1; rc=$?
+[[ $rc == 87 ]] && ok "airlock run does not loop on that exit code" || bad "airlock run does not loop on that exit code: rc=$rc"
+rm -f $ra/fakeshell $ra/reload.log
+
 print "== close says who is in the way"
 T 60 zsh $A run ci-a -- /usr/bin/true </dev/null >/dev/null 2>&1
 print x >$ra/busy.txt
