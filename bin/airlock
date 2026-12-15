@@ -1,7 +1,8 @@
 #!/bin/zsh
 # airlock: one encrypted, sandboxed workspace per client on macOS.
 #
-#   airlock new <client>                 create encrypted volume + workspace layout
+#   airlock new <client> [--no-setup]    create encrypted volume + workspace layout, then airlock setup
+#   airlock setup <client>               git identity, SSH key to the clipboard, gh and Claude logins
 #   airlock open <client>                mount and open a sandboxed terminal window
 #   airlock shell <client>               mount and enter the sandboxed shell here
 #   airlock run <client> -- cmd          run one command inside the client sandbox
@@ -304,9 +305,20 @@ do_unmount() {
     busy_report $name
     exit 1
   fi
+  # A detach that reported an error can leave the volume unmounted but the
+  # image still attached: compact then fails with "Resource temporarily unavailable".
+  local dev=$(image_dev "$(bundle_of $name)")
+  [[ -n $dev ]] && { hdiutil detach -quiet $dev 2>/dev/null || true }
   rmdir "$(mount_of $name)" 2>/dev/null || true
   net_stop $name
   info "closed $name"
+}
+
+image_dev() {   # bundle: the disk its image is still attached as, if it is
+  hdiutil info 2>/dev/null | awk -v p="${1:A}" '
+    /^=+$/        { hit = 0; next }
+    /^image-path/ { sub(/^image-path *: /, ""); hit = ($0 == p); next }
+    hit && /^\/dev\/disk[0-9]+[ \t]/ { print $1; exit }'
 }
 
 # Says who keeps a volume from closing, in words a user can act on: which
@@ -1559,8 +1571,16 @@ open_terminal() {   # client [watch]: a window with the workspace shell, or with
 
 # ---------- commands --------------------------------------------------------
 
-cmd_new() {
-  local name=${1:-}; valid_name $name
+cmd_new() {   # client [--no-setup]
+  local name=${1:-}; valid_name $name; shift
+  local setup=1
+  while (( $# )); do
+    case $1 in
+      --no-setup) setup= ;;
+      *) die "usage: airlock new <client> [--no-setup]" ;;
+    esac
+    shift
+  done
   local bundle=$(bundle_of $name)
   [[ -e $bundle ]] && die "$name already exists ($bundle)"
   mkdir -p "$AIRLOCK_VAULTS"
@@ -1580,6 +1600,91 @@ cmd_new() {
     warn "  airlock secret export <file>     (passphrase-encrypted recovery file, all workspaces)"
     warn "  or set AIRLOCK_SECRETS=\"keychain bw\" (Bitwarden) / \"keychain op\" (1Password) and run airlock secret $name backup"
   fi
+  # The questions only in a terminal: Raycast, scripts and tests create without them.
+  if [[ -n $setup && -t 0 && -t 1 ]]; then
+    print
+    ( cmd_setup $name ) || warn "setup did not finish. Again any time: airlock setup $name"
+  fi
+  info "next: airlock open $name"
+}
+
+# ---------- setup: the first steps of a new workspace -----------------------
+#
+# Asks what a workspace needs before the first commit: git identity, the SSH
+# key at the client's git host, the logins of gh and Claude Code. Everything
+# that writes into the workspace runs inside its sandbox (the gitconfig there is
+# writable for the workspace, so the host does not parse it), and each login
+# lands in the client's own home and keychain. Answers come from the terminal,
+# or line by line from stdin (tests).
+
+setup_ask() {   # prompt default -> the answer, or the default on an empty line / end of input
+  local line=
+  print -rn -- "$1${2:+ [$2]}: " >&2
+  read -r line || { print >&2; line= }
+  [[ -t 0 ]] || print -r -- "$line" >&2
+  print -r -- "${line:-$2}"
+}
+
+setup_yes() {   # prompt default(y|n) -> 0 for yes
+  local a=$(setup_ask "$1 (y/n)" $2)
+  [[ $a == [yYjJ]* ]]
+}
+
+setup_in() { ( sandbox_exec "$@" ) }   # client cmd...: one command in the workspace, the shell goes on
+
+cmd_setup() {   # client
+  local name=${1:-}; valid_name $name
+  do_mount $name; ensure_layout $name; ensure_key $name; load_ws $name
+  info "setting up $name. Enter keeps what is in brackets."
+
+  # git identity, read and written inside the sandbox
+  local cur_n cur_e gn ge
+  cur_n=$(setup_in $name git config --global user.name 2>/dev/null </dev/null) || cur_n=
+  cur_e=$(setup_in $name git config --global user.email 2>/dev/null </dev/null) || cur_e=
+  while :; do
+    gn=$(setup_ask "git name for $name" "$cur_n")
+    [[ -z $gn || $gn =~ '^[^[:cntrl:]"\\]{1,100}$' ]] && break
+    warn "a name without quotes, backslashes or control characters, please"
+    [[ -t 0 ]] || return 1
+  done
+  while :; do
+    ge=$(setup_ask "git email for $name" "$cur_e")
+    [[ -z $ge || $ge =~ '^[^[:space:][:cntrl:]"\\@]+@[^[:space:][:cntrl:]"\\@]+$' ]] && break
+    warn "that does not look like an email address"
+    [[ -t 0 ]] || return 1
+  done
+  if [[ -n $gn && $gn != $cur_n ]]; then
+    setup_in $name git config --global user.name "$gn" </dev/null || die "could not write the git name"
+  fi
+  if [[ -n $ge && $ge != $cur_e ]]; then
+    setup_in $name git config --global user.email "$ge" </dev/null || die "could not write the git email"
+  fi
+  [[ -n $gn || -n $ge ]] && info "git commits in $name as ${gn:-?} <${ge:-?}>"
+  [[ -z $gn || -z $ge ]] && warn "no git identity for $name yet: commits fall back to your own ~/.gitconfig"
+
+  # SSH key: the client's git host needs it
+  local pub=$(mount_of $name)/.airlock/ssh/id_ed25519.pub
+  if [[ $(tool_mode ssh) != isolated ]]; then
+    info "ssh is shared with your real home in $name: git uses your own keys"
+  elif [[ -f $pub && ! -L $pub ]] && setup_yes "copy the SSH public key of $name to the clipboard, to add it at the client's git host?" y; then
+    cat -- "$pub"
+    pbcopy <"$pub" 2>/dev/null && info "copied. Show it again any time: airlock key $name"
+  fi
+
+  # logins, each inside the sandbox so that token and keychain item stay in the workspace
+  if [[ -z ${commands[gh]:-} ]]; then :
+  elif [[ $(tool_mode gh) != isolated ]]; then
+    info "gh is shared in $name: it uses your own login"
+  elif setup_yes "log in to GitHub CLI for $name now (gh auth login)?" n; then
+    setup_in $name gh auth login || warn "gh login did not finish. Later, inside the workspace: gh auth login"
+  fi
+  if [[ -z ${commands[claude]:-} ]]; then :
+  elif [[ $(tool_mode claude) != isolated ]]; then
+    info "claude is shared in $name: it uses your own login"
+  elif setup_yes "log in to Claude Code for $name now (claude auth login)?" n; then
+    setup_in $name claude auth login || warn "Claude login did not finish. Later, inside the workspace: claude, then /login"
+  fi
+  return 0
 }
 
 cmd_open() {
@@ -1632,10 +1737,16 @@ compact_one() {   # name: the image keeps its size when files are deleted inside
   # Right after a close the image can still be busy for a moment: try a few times.
   local i err= done= pw
   pw=$(secret_read $n)
-  for i in 1 2 3 4 5; do
-    err=$(print -rn -- "$pw" | hdiutil compact "$b" -stdinpass -batteryallowed -quiet 2>&1) && { done=1; break }
-    sleep 2
+  # No -quiet: hdiutil then says nothing at all when it fails, and the reason is lost.
+  local dev
+  for i in 1 2 3 4 5 6 7 8; do
+    dev=$(image_dev "$b")    # closed but still attached: let go of it first
+    [[ -n $dev ]] && hdiutil detach -quiet $dev 2>/dev/null
+    err=$(print -rn -- "$pw" | hdiutil compact "$b" -stdinpass -batteryallowed 2>&1) && { done=1; break }
+    sleep 3
   done
+  dev=$(image_dev "$b")
+  [[ -n $dev ]] && err+=" (the image is still attached as $dev)"
   unset pw
   [[ -n $done ]] || die "compact failed for $n${err:+: ${err//$'\n'/ }}"
   after=$(du -sk "$b" | awk '{print $1}')
@@ -2037,7 +2148,7 @@ cmd_time() {
   return 0
 }
 
-usage() { sed -n '2,25p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
+usage() { sed -n '2,26p' "$AIRLOCK_SELF" | sed 's/^# \{0,1\}//' }
 
 main() {
   local sub=${1:-help}; (( $# )) && shift
@@ -2048,6 +2159,7 @@ main() {
   load_registry
   case $sub in
     new)          cmd_new "$@" ;;
+    setup)        cmd_setup "$@" ;;
     open|o)       cmd_open "$@" ;;
     shell|sh)     cmd_shell "$@" ;;
     run)          cmd_run "$@" ;;

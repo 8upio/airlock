@@ -84,6 +84,18 @@ expect "git config --global is writable"        yes "git config --global user.na
 expect "ssh key of the client exists"           yes "test -r $ra/.airlock/ssh/id_ed25519.pub"
 expect "system tools run (ls, awk, curl -V)"    yes "ls / >/dev/null && awk 'BEGIN{exit 0}' && curl -V >/dev/null"
 
+print "== airlock setup"
+gsum=$(shasum $HOME/.gitconfig 2>/dev/null)
+out=$(printf 'Jane Doe\njane@acme.example\nn\nn\nn\n' | T 120 zsh $A setup ci-a 2>&1) && ok "airlock setup runs from answers on stdin" || bad "airlock setup runs from answers on stdin (${${out//$'\n'/ }[1,300]})"
+expect "setup writes the git name into the workspace"   yes "[ \"\$(git config --global user.name)\" = 'Jane Doe' ]"
+expect "setup writes the git email into the workspace"  yes "[ \"\$(git config --global user.email)\" = jane@acme.example ]"
+grep -q 'jane@acme.example' $ra/.airlock/gitconfig && ok "the identity lands in the client's gitconfig" || bad "the identity lands in the client's gitconfig"
+[[ $(shasum $HOME/.gitconfig 2>/dev/null) == "$gsum" ]] && ok "setup leaves your own ~/.gitconfig alone" || bad "setup leaves your own ~/.gitconfig alone"
+out=$(printf 'Jane Doe\nnot-an-email\n' | T 120 zsh $A setup ci-a 2>&1) && bad "setup refuses a malformed email" || ok "setup refuses a malformed email"
+expect "a refused answer changes nothing"               yes "[ \"\$(git config --global user.email)\" = jane@acme.example ]"
+out=$(print -n | T 120 zsh $A setup ci-a 2>&1) && ok "setup with no answers keeps everything" || bad "setup with no answers keeps everything (${${out//$'\n'/ }[1,300]})"
+expect "the identity is still there after an empty setup" yes "[ \"\$(git config --global user.name)\" = 'Jane Doe' ]"
+
 print "== goal 1: nothing of your home or other clients"
 expect "real home file is unreadable"           no  "cat $HOME/airlock-ci-secret.txt"
 expect "~/.ssh is unreadable"                   no  "cat $HOME/.ssh/airlock-ci-key"
@@ -279,7 +291,8 @@ prof=$(zsh $A profile ci-b 2>/dev/null)
 expect "the client keychain is back after share and isolate" yes "security default-keychain | grep -F $rb/.airlock/home/Library/Keychains/airlock.keychain-db" ci-b
 
 print "== shell and commands"
-out=$(zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
+# the heartbeat counts only minutes with input; a CI Mac has had none for longer than AIRLOCK_IDLE_MIN
+out=$(AIRLOCK_IDLE_MIN=100000 zsh $A run ci-a -- /bin/zsh -ic 'airlock help | head -1; airlock status; sleep 2; print SHELL_OK' </dev/null 2>&1)
 [[ $out == *SHELL_OK* && $out == *"airlock commands"* ]] && ok "interactive shell loads the workspace commands" || bad "interactive shell loads the workspace commands (${${out//$'\n'/ }[1,200]})"
 # Terminal.app saves shell sessions next to the rc files, which are read-only inside
 out=$(TERM_PROGRAM=Apple_Terminal TERM_SESSION_ID=airlock-ci T 60 zsh $A run ci-a -- /bin/zsh -ilc 'print SESSION_TEST' </dev/null 2>&1)
@@ -587,7 +600,9 @@ after=$(du -sk $AIRLOCK_VAULTS/ci-c.sparsebundle | awk '{print $1}')
 (( rc == 0 && full > 390000 && full - after > 300000 )) && ok "compact gives the room of a deleted 400 MB file back ($(( full / 1024 )) MB with the file, $(( before / 1024 )) MB after deleting, $(( after / 1024 )) MB after compact)" || bad "compact gives the room of a deleted 400 MB file back: rc=$rc full=$full before=$before after=$after ${${out//$'\n'/ }[1,400]}"
 [[ $(inside "cat $rc3/compact-marker" ci-c 2>/dev/null) == kept ]] && ok "the volume opens after compact and its files are there" || bad "the volume opens after compact and its files are there"
 zsh $A close -a >/dev/null 2>&1
-out=$(T 300 zsh $A compact -a 2>&1) && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client (${${out//$'\n'/ }[1,300]})"
+att=$(hdiutil info | grep -F "$AIRLOCK_VAULTS/" | sed 's/.*: //' | tr '\n' ' ')
+[[ -z $att ]] && ok "close -a leaves no image attached" || bad "close -a leaves no image attached (still attached: $att)"
+out=$(T 300 zsh $A compact -a 2>&1) && ok "compact -a runs over every closed client" || bad "compact -a runs over every closed client (${${out//$'\n'/ }[1,900]})"
 
 print "\n$pass passed, $failed failed, $known known gaps"
 print -r -- "::notice title=airlock tests::$pass passed, $failed failed, $known known gaps"

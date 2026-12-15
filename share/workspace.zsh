@@ -341,7 +341,7 @@ airlock() {
         fi
       fi ;;
     banner) [[ -r $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ]] && source $AIRLOCK_ROOT/.airlock/zsh/banner.zsh ;;
-    open|shell|close|c|compact|new|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
+    open|shell|close|c|compact|new|setup|list|ls|tools|t|isolate|share|secret|autolock|update|profile|doctor|run)
       print "'airlock $sub' needs the Mac outside the sandbox: run it in a normal terminal."
       [[ $sub == (close|c) ]] && print "(leave this shell first, or open files keep the volume busy)"
       return 1 ;;

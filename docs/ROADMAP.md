@@ -30,7 +30,7 @@ None of them combines per-client identity, an OS sandbox, encrypted per-client v
 - [x] **Own keychain per client** (oUI). Done in 0.9.0, see step 2 in `docs/SECURITY-PLAN.md`: `airlock.keychain-db` inside the client volume, default keychain through the plist of the client `$HOME`, unlocked before every start, locked on close; tool `keychain`, isolated by default.
 - [ ] **Browser profile per client** (tentaqles). `BROWSER` in the sandbox points to a small launcher that opens links in the client's Chrome profile (`--profile-directory`). Makes `gh auth login`, `aws sso login` and `claude login` land in the right browser session.
 - [ ] **Tool mode `off`** (tentaqles PATH scoping). Tools a client does not use are replaced by a shim that prints "not used in this workspace" instead of running with the wrong account.
-- [ ] **Interactive `airlock new`** (tentaqles `reach`). Asks git name/email, git host, clouds, CLIs, language; shows what it will create and writes only after `yes`. Sets tool modes accordingly.
+- [ ] **Interactive `airlock new`** (tentaqles `reach`). First part done: `airlock setup` (run by `airlock new` in a terminal) asks git name/email, copies the SSH key and runs the `gh` and Claude Code logins inside the sandbox. Still open: git host, clouds, language, and setting tool modes from the answers.
 - [ ] **Templates and client language for Claude** (tentaqles, own backlog). `airlock new acme --from default`; the template carries tool modes, `allow-read`, Claude settings and a `CLAUDE.md` with the client's language and conventions.
 
 ## 0.9: workflow
