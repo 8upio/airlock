@@ -121,6 +121,28 @@ airlock autolock off
 
 When the screen locks, every mounted workspace is unmounted, so a Mac left open in a co-working space shows nothing of any client. Optionally also after N minutes without input (`AIRLOCK_LOCK_IDLE_MIN`). Unmounting is forced by default, which leaves open airlock shells without their folder; set `AIRLOCK_LOCK_FORCE=0` to only unmount idle volumes. Events go to `~/Library/Logs/airlock.log` and a macOS notification.
 
+### Menu bar
+
+A small native app shows in the menu bar what is decrypted right now:
+
+```
+🔒                    everything locked (the lock alone)
+🔓 acme 1h 20m        one workspace open, hours worked today
+🔓 2 open 3h 05m      several, hours summed
+```
+
+Its menu lists the open workspaces with today's hours (open a terminal, hours today, close), the closed ones (click to open) and **Lock all** (`airlock close --all`). If something cannot be closed because a program still uses the volume, a notification says so; force it in a terminal with `airlock close -f`. It refreshes every 30 seconds, when you open the menu, and at once when a volume is mounted or unmounted.
+
+```
+airlock menubar on          # start it now and at every login
+airlock menubar status
+airlock menubar off
+```
+
+The app ships with every release, signed with airlock's Developer ID and notarized by Apple, like `airlock-proxy`; nothing needs to be built or installed besides airlock. It runs from the installed version, so after `airlock update` it is restarted with the new one. In a git checkout, `airlock menubar on` builds it first with the Xcode or Command Line Tools on your Mac.
+
+The app only calls the airlock CLI: `airlock list --porcelain` (also there for your own scripts: `client TAB open|closed TAB minutes today`), `open`, `close`, `time`.
+
 ## Logins, tools and secrets per client
 
 Because `$HOME` is per client, `gh auth login`, `aws configure sso`, `ngrok config add-authtoken`, `docker login`, `npm login` etc. each write to the client volume. Tools that store their token in the macOS keychain (Claude Code, `gh`) write to the client's own keychain, see below. One exception: Docker Desktop's `credsStore: desktop` in `~/.docker/config.json` goes through Docker Desktop outside the sandbox; remove that line in the client's config to keep `docker login` per client.

@@ -92,6 +92,6 @@ ln -sf "$prefix/current/share/completions/_airlock" "$HOME/.local/share/zsh/site
 
 say "installed $version -> $bindir/airlock"
 [[ :$PATH: == *:$bindir:* ]] || say "add $bindir to your PATH, e.g.: print 'path=($bindir \$path)' >> ~/.zshrc"
-say "Raycast commands: $prefix/current/raycast"
+say "Raycast commands: $prefix/current/raycast, menu bar app: airlock menubar on"
 say 'tab completion: add  fpath=(~/.local/share/zsh/site-functions $fpath)  before compinit in ~/.zshrc'
 say "next: airlock doctor && airlock new <client>"

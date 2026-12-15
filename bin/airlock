@@ -7,7 +7,7 @@
 #   airlock shell <client>               mount and enter the sandboxed shell here
 #   airlock run <client> -- cmd          run one command inside the client sandbox
 #   airlock close <client>|-a            unmount one client or all
-#   airlock list                         list clients and mount state
+#   airlock list [--porcelain]           list clients and mount state (porcelain: for scripts, with minutes today)
 #   airlock compact <client>|-a          give the room of deleted files back to your disk (client closed)
 #   airlock tools <client>               show which tools are isolated or shared
 #   airlock isolate <client> <tool...>   keep a tool's config/login inside the workspace
@@ -20,6 +20,7 @@
 #   airlock secret export|import <file>  passphrase-encrypted recovery file of all volume passwords
 #   airlock time <client> [today|YYYY-MM] [--csv] [--round 15]   worked hours per day
 #   airlock autolock on|off|status       lock all workspaces when the screen locks
+#   airlock menubar on|off|status        menu bar app: open workspaces, hours today, lock all
 #   airlock update [vX.Y.Z]              update airlock
 #   airlock profile <client>             print the generated Seatbelt profile
 #   airlock doctor                       check dependencies and config
@@ -1769,11 +1770,26 @@ cmd_compact() {   # client|-a
   compact_one $n
 }
 
-cmd_list() {
-  local b n
+# Minutes worked today, from the heartbeats in the volume (the workspace can
+# write them, so only lines that are plain numbers count). Empty if not mounted.
+minutes_today() {   # client
+  local f=$(mount_of $1)/.airlock/time/heartbeats-$(date +%Y-%m).log start
+  [[ -f $f && ! -L $f ]] || { print 0; return 0 }
+  zmodload -F zsh/datetime b:strftime
+  strftime -r -s start '%Y-%m-%d' $(date +%F)
+  LC_ALL=C awk -v s=$start -v e=$(( start + 86400 )) \
+    '/^[0-9]+$/ && $1 >= s && $1 < e { m[int($1 / 60)] = 1 } END { n = 0; for (k in m) n++; print n }' "$f" 2>/dev/null || print 0
+}
+
+cmd_list() {   # [--porcelain]: one line per client, name TAB open|closed TAB minutes today (open clients only)
+  local b n porcelain=
+  [[ ${1:-} == --porcelain ]] && porcelain=1
+  [[ -z ${1:-} || -n $porcelain ]] || die "usage: airlock list [--porcelain]"
   for b in "$AIRLOCK_VAULTS"/*.sparsebundle(N); do
     n=${${b:t}%.sparsebundle}
-    if is_mounted $n; then print -r -- "● $n  $(mount_of $n)"; else print -r -- "○ $n"; fi
+    if [[ -n $porcelain ]]; then
+      if is_mounted $n; then print -r -- "$n"$'\t'open$'\t'"$(minutes_today $n)"; else print -r -- "$n"$'\t'closed$'\t'; fi
+    elif is_mounted $n; then print -r -- "● $n  $(mount_of $n)"; else print -r -- "○ $n"; fi
   done
 }
 
@@ -1966,6 +1982,7 @@ cmd_update() {
     mv ${src[1]} "$prefix/$version"
     ln -sfn "$prefix/$version" "$prefix/current"
     info "installed $version"
+    [[ -f $MENUBAR_PLIST ]] && { launchctl kickstart -k gui/$UID/$MENUBAR_LABEL &>/dev/null && info "menu bar app restarted with $version" || true }
   ) || rc=$?
   rm -rf $tmp "$prefix"/*.old.$$(N)
   (( rc == 0 )) || return $rc
@@ -2068,6 +2085,74 @@ PLIST
   esac
 }
 
+# ---------- menu bar app ----------------------------------------------------
+#
+# libexec/airlock.app: built by the release workflow from menubar/*.swift,
+# signed with the Developer ID and notarized like airlock-proxy, and compared
+# with a rebuild by scripts/release. A LaunchAgent starts it at login from the
+# installed version (through `current`, so an update only needs a restart). In
+# a git checkout there is no built app: install builds one with the Xcode or
+# Command Line Tools on this Mac. It only calls the airlock CLI.
+
+MENUBAR_LABEL=io.8up.airlock.menubar
+MENUBAR_PLIST=$HOME/Library/LaunchAgents/$MENUBAR_LABEL.plist
+
+menubar_app() {   # -> the app of this airlock, by a path that survives updates
+  local base=${AIRLOCK_SELF:h:h}
+  [[ -e ${base:h}/current && ${base:h}/current -ef $base ]] && base=${base:h}/current
+  print -r -- $base/libexec/airlock.app
+}
+
+cmd_menubar() {
+  local bin=$HOME/.local/bin/airlock app=$(menubar_app)
+  [[ -x $bin ]] || bin=$AIRLOCK_SELF
+  case ${1:-status} in
+    install|on)
+      if [[ ! -d $app ]]; then
+        is_checkout || die "this airlock has no menu bar app ($app). airlock update installs a release with it."
+        info "a checkout: building the menu bar app with the Xcode on this Mac"
+        zsh "${AIRLOCK_SELF:h:h}/menubar/build.zsh" "${app:h}" >/dev/null || die "the build failed (needs Xcode or the Command Line Tools)"
+      fi
+      local exe=$app/Contents/MacOS/airlock-menubar
+      [[ -x $exe ]] || die "$exe is missing"
+      codesign --verify --strict "$app" 2>/dev/null || die "the signature of $app is not valid: reinstall airlock (airlock update)"
+      mkdir -p "${MENUBAR_PLIST:h}"
+      cat >"$MENUBAR_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$MENUBAR_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$exe</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>AIRLOCK_BIN</key><string>$bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>WorkingDirectory</key><string>/</string>
+</dict>
+</plist>
+PLIST
+      launchctl bootout gui/$UID "$MENUBAR_PLIST" &>/dev/null || true
+      launchctl bootstrap gui/$UID "$MENUBAR_PLIST" || die "launchctl bootstrap failed"
+      info "menu bar app on: starts now and at login. Off: airlock menubar off" ;;
+    uninstall|off)
+      launchctl bootout gui/$UID "$MENUBAR_PLIST" &>/dev/null || true
+      rm -f "$MENUBAR_PLIST"
+      info "menu bar app off" ;;
+    status)
+      if launchctl print gui/$UID/$MENUBAR_LABEL &>/dev/null; then
+        info "menu bar app is running ($app)"
+      elif [[ -f $MENUBAR_PLIST ]]; then
+        info "menu bar app is on but not running (quit from its menu). Start it: airlock menubar on"
+      else
+        info "menu bar app is off (airlock menubar on)"
+      fi ;;
+    *) die "usage: airlock menubar on|off|status" ;;
+  esac
+}
+
 # ---------- time tracking ---------------------------------------------------
 #
 # Every workspace shell writes a heartbeat (epoch seconds) once a minute while
@@ -2164,7 +2249,7 @@ main() {
     shell|sh)     cmd_shell "$@" ;;
     run)          cmd_run "$@" ;;
     close|c)      cmd_close "$@" ;;
-    list|ls)      cmd_list ;;
+    list|ls)      cmd_list "$@" ;;
     compact)      cmd_compact "$@" ;;
     tools|t)      cmd_tools "$@" ;;
     isolate)      cmd_isolate "$@" ;;
@@ -2175,6 +2260,7 @@ main() {
     secret)       cmd_secret "$@" ;;
     time)         cmd_time "$@" ;;
     autolock)     cmd_autolock "$@" ;;
+    menubar)      cmd_menubar "$@" ;;
     update)       cmd_update "$@" ;;
     verify)       (( $# == 2 )) || die "usage: airlock verify <airlock.tar.gz> <airlock.tar.gz.sig>"
                   [[ -n $(release_key) ]] || die "this version carries no release key"

@@ -27,7 +27,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/bin/airlock share/bin/claude share/completions/_airlock get.sh install.sh raycast/*.sh scripts/build-proxy; do
+          for f in bin/airlock share/banner.zsh share/workspace.zsh share/scan.zsh share/bin/airlock share/bin/claude share/completions/_airlock get.sh install.sh raycast/*.sh menubar/build.zsh menubar/make-icon scripts/build-proxy; do
             zsh -n "$f"
           done
 
@@ -65,14 +65,33 @@ jobs:
           name: proxy-unsigned
           path: libexec/airlock-proxy-*
 
+  # The menu bar app, built with the Xcode named in menubar/xcode. Swift gives
+  # the same bytes for the same source with the same Xcode; scripts/release
+  # builds it again and compares the code before it signs the package. Packed
+  # as tar: artifacts drop the executable bit.
+  menubar:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the menu bar app
+        run: |
+          ls -d /Applications/Xcode*.app
+          zsh menubar/build.zsh --pinned out
+          tar -C out -cf airlock-app.tar airlock.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: menubar-unsigned
+          path: airlock-app.tar
+
   # Tags (and runs started by hand, to try the signing without a release), and
-  # only when a team is named: sign both binaries with the
+  # only when a team is named: sign the proxy and the menu bar app with the
   # Developer ID certificate and have Apple notarize them. Nothing is built
   # here. scripts/release later checks that the signed binaries are the code
   # the maintainer's own rebuild gives (same code hash), so this job cannot
   # swap the program without being noticed.
   sign:
-    needs: build
+    needs: [build, menubar]
     if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && needs.build.outputs.team != ''
     runs-on: macos-latest
     timeout-minutes: 45
@@ -81,6 +100,16 @@ jobs:
         with:
           name: proxy-unsigned
           path: libexec
+      - uses: actions/download-artifact@v4
+        with:
+          name: menubar-unsigned
+          path: .
+      # the entitlements come from the tagged source, not from a build artifact
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: menubar/entitlements.plist
+          sparse-checkout-cone-mode: false
       - name: Sign and notarize
         env:
           TEAM: ${{ needs.build.outputs.team }}
@@ -111,18 +140,28 @@ jobs:
             codesign --verify --strict --verbose=2 "$f"
             [ "$(codesign -dv "$f" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ]
           done
+          tar -C libexec -xf airlock-app.tar
+          app=libexec/airlock.app
+          codesign --force --sign "$id" --keychain "$kc" --options runtime --timestamp --identifier io.8up.airlock.menubar --entitlements src/menubar/entitlements.plist "$app"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          [ "$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$TEAM" ]
           printf %s "$NOTARY_KEY_P8" >"$RUNNER_TEMP/key.p8"
           ditto -c -k --keepParent libexec "$RUNNER_TEMP/proxy.zip"
           xcrun notarytool submit "$RUNNER_TEMP/proxy.zip" --key "$RUNNER_TEMP/key.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m | tee "$RUNNER_TEMP/notary.txt"
           grep -q 'status: Accepted' "$RUNNER_TEMP/notary.txt" || { echo "::error::Apple did not accept the binaries for notarization"; exit 1; }
+          tar -C libexec -cf airlock-app.tar airlock.app
       - uses: actions/upload-artifact@v4
         with:
           name: proxy-signed
           path: libexec/airlock-proxy-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: menubar-signed
+          path: airlock-app.tar
 
   package:
-    needs: [build, sign]
-    if: always() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    needs: [build, menubar, sign]
+    if: always() && needs.build.result == 'success' && needs.menubar.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +169,12 @@ jobs:
         with:
           name: ${{ needs.sign.result == 'success' && 'proxy-signed' || 'proxy-unsigned' }}
           path: libexec
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.result == 'success' && 'menubar-signed' || 'menubar-unsigned' }}
+          path: .
+      - name: Menu bar app into libexec
+        run: tar -C libexec -xf airlock-app.tar && rm airlock-app.tar
 
       - name: Version
         id: v
@@ -145,11 +190,11 @@ jobs:
           v=${{ steps.v.outputs.version }}
           d=dist/airlock-$v
           mkdir -p "$d"
-          cp -R bin share libexec raycast README.md LICENSE NOTICE config.example install.sh "$d/"
+          cp -R bin share libexec raycast menubar README.md LICENSE NOTICE config.example install.sh "$d/"
           key=$(grep -m1 '^ssh-' share/release-key.pub || true)
           grep -q "^RELEASE_KEY=\"$key\"" get.sh || { echo "get.sh and share/release-key.pub disagree"; exit 1; }
           echo "v$v" > "$d/VERSION"
-          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh "$d"/libexec/airlock-proxy-*
+          chmod +x "$d/bin/airlock" "$d/install.sh" "$d"/raycast/*.sh "$d"/libexec/airlock-proxy-* "$d"/libexec/airlock.app/Contents/MacOS/airlock-menubar
           tar -C dist -czf dist/airlock.tar.gz "airlock-$v"
           cp dist/airlock.tar.gz "dist/airlock-$v.tar.gz"
           (cd dist && sha256sum airlock.tar.gz > airlock.tar.gz.sha256 && sha256sum "airlock-$v.tar.gz" > "airlock-$v.tar.gz.sha256")

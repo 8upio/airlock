@@ -26,11 +26,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax
         run: |
-          for f in bin/airlock share/*.zsh share/bin/* share/completions/_airlock get.sh install.sh raycast/*.sh tests/*.zsh; do zsh -n "$f"; done
+          for f in bin/airlock share/*.zsh share/bin/* share/completions/_airlock get.sh install.sh raycast/*.sh menubar/build.zsh menubar/make-icon tests/*.zsh; do zsh -n "$f"; done
       - name: Repository scan tests
         run: zsh tests/scan.zsh
       - name: Workspace command tests
         run: zsh tests/workspace.zsh
+      - name: Menu bar app tests (model, build)
+        run: zsh tests/menubar.zsh
       - name: Go version (the toolchain line of proxy/go.mod)
         id: go
         run: echo "v=$(sed -n 's/^toolchain go//p' proxy/go.mod)" >> "$GITHUB_OUTPUT"
