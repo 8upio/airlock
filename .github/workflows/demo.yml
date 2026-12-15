@@ -1,0 +1,41 @@
+name: demo
+
+# Records the README demo (docs/demo/demo.tape) with VHS on a throwaway Mac:
+# it creates real volumes, so it never runs on a maintainer's machine. The GIF
+# comes back as an artifact; copy it to docs/assets/demo.gif after a look.
+
+on:
+  push:
+    paths: ["docs/demo/**", ".github/workflows/demo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Go version (the toolchain line of proxy/go.mod)
+        id: go
+        run: echo "v=$(sed -n 's/^toolchain go//p' proxy/go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.v }}
+          cache: false
+      - name: Build the proxy
+        run: scripts/build-proxy
+      - name: Install VHS and tmux
+        run: brew install vhs tmux && brew install --cask font-jetbrains-mono
+      - name: A short host name for the prompt
+        run: sudo scutil --set HostName macbook && sudo scutil --set LocalHostName macbook && sudo scutil --set ComputerName macbook && sudo hostname macbook
+      - name: Record
+        run: mkdir -p docs/assets && vhs docs/demo/demo.tape
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: demo
+          path: docs/assets/demo.gif
+          if-no-files-found: warn

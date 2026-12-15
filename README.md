@@ -29,7 +29,7 @@ On a normal Mac, everything you start runs as you: the code of client A, and the
      └─ globex/ ◄── sandbox "globex": sees only this folder
 ```
 
-<p align="center"><img src="docs/assets/banner.png" alt="Start banner of an airlock workspace: logo, volume usage, tools, SSH key, repos, and the [airlock:demo] prompt" width="720"></p>
+<p align="center"><img src="docs/assets/demo.gif" alt="Demo: airlock new and airlock open acme in your terminal; the workspace opens beside it and cannot read another client's files or the private SSH key in your home; github.com is reachable, an unknown host waits for a decision in the network questions window and is denied"></p>
 
 ## Quickstart
 

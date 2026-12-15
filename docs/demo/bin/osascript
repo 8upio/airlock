@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Demo only (first in PATH while recording): `airlock open` asks Terminal for a
+# new window through osascript; here that window becomes a tmux pane on the
+# right. The first one (the workspace) takes the right side, the second (the
+# network questions) the lower part of it. Everything else is swallowed.
+
+for a; do
+  [[ $a == *'do script "'* ]] || continue
+  cmd=${${a#*do script \"}%\"}
+  if (( $(tmux list-panes | wc -l) == 1 )); then
+    tmux split-window -h -l 60% "$cmd"
+  else
+    tmux split-window -v -l 30% -t :.1 "$cmd"
+  fi
+done
+exit 0
