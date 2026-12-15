@@ -330,9 +330,17 @@ func (p *proxy) decide(id int, how string) error {
 		p.mu.Unlock()
 		return fmt.Errorf("no open question %d", id)
 	}
+	var stored error
 	switch how {
-	case "once", "always":
+	case "once":
 		p.finish(q, "allow", true)
+	case "always":
+		// Store first, then let the connection go on: a session that ends
+		// right after it takes this proxy along, and the rule with it.
+		p.mu.Unlock()
+		stored = p.persist(asRule(q.host, q.port))
+		p.mu.Lock()
+		p.finish(q, "allow", true) // nothing, if it ran out in the meantime
 	case "deny":
 		p.finish(q, "deny", true)
 	default:
@@ -340,10 +348,8 @@ func (p *proxy) decide(id int, how string) error {
 		return fmt.Errorf("unknown answer %q (once | always | deny)", how)
 	}
 	p.mu.Unlock()
-	if how == "always" {
-		if err := p.persist(asRule(q.host, q.port)); err != nil {
-			return fmt.Errorf("allowed for this session, but not stored: %v", err)
-		}
+	if stored != nil {
+		return fmt.Errorf("allowed for this session, but not stored: %v", stored)
 	}
 	return nil
 }

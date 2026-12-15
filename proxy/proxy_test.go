@@ -372,6 +372,18 @@ func TestAsk(t *testing.T) {
 	os.WriteFile(r.rules, []byte("mode ask\n# newer\n"), 0o644)
 	c = get()
 	q = waitPending()
+	// 'always' is stored before the connection goes on: a session that ends
+	// right after it takes its proxy along, and the rule must not be lost
+	released := false
+	r.p.cfg.persistHook = func(rule string) error {
+		select {
+		case <-q.done:
+			released = true
+		default:
+		}
+		r.stored = append(r.stored, rule)
+		return nil
+	}
 	if err := r.p.decide(q.id, "always"); err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +392,9 @@ func TestAsk(t *testing.T) {
 	}
 	if len(r.stored) != 1 || r.stored[0] != addr {
 		t.Errorf("stored = %v, want [%s]", r.stored, addr)
+	}
+	if released {
+		t.Error("'always' let the connection go on before the rule was stored")
 	}
 	for _, want := range []string{"\task-deny\t" + addr + "\tno answer in time", "\task-allow\t", "\task-deny\t" + addr + "\tyou decided: deny"} {
 		if !strings.Contains(r.logged(), want) {
