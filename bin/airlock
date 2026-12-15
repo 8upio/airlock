@@ -305,9 +305,20 @@ do_unmount() {
     busy_report $name
     exit 1
   fi
+  # A detach that reported an error can leave the volume unmounted but the
+  # image still attached: compact then fails with "Resource temporarily unavailable".
+  local dev=$(image_dev "$(bundle_of $name)")
+  [[ -n $dev ]] && { hdiutil detach -quiet $dev 2>/dev/null || true }
   rmdir "$(mount_of $name)" 2>/dev/null || true
   net_stop $name
   info "closed $name"
+}
+
+image_dev() {   # bundle: the disk its image is still attached as, if it is
+  hdiutil info 2>/dev/null | awk -v p="${1:A}" '
+    /^=+$/        { hit = 0; next }
+    /^image-path/ { sub(/^image-path *: /, ""); hit = ($0 == p); next }
+    hit && /^\/dev\/disk[0-9]+[ \t]/ { print $1; exit }'
 }
 
 # Says who keeps a volume from closing, in words a user can act on: which
@@ -1727,10 +1738,15 @@ compact_one() {   # name: the image keeps its size when files are deleted inside
   local i err= done= pw
   pw=$(secret_read $n)
   # No -quiet: hdiutil then says nothing at all when it fails, and the reason is lost.
+  local dev
   for i in 1 2 3 4 5 6 7 8; do
+    dev=$(image_dev "$b")    # closed but still attached: let go of it first
+    [[ -n $dev ]] && hdiutil detach -quiet $dev 2>/dev/null
     err=$(print -rn -- "$pw" | hdiutil compact "$b" -stdinpass -batteryallowed 2>&1) && { done=1; break }
     sleep 3
   done
+  dev=$(image_dev "$b")
+  [[ -n $dev ]] && err+=" (the image is still attached as $dev)"
   unset pw
   [[ -n $done ]] || die "compact failed for $n${err:+: ${err//$'\n'/ }}"
   after=$(du -sk "$b" | awk '{print $1}')
