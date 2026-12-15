@@ -46,6 +46,49 @@ _al_volume_note() {   # [used-percent free] -> one line when the volume is nearl
   print -r -- "volume ${pct}% full, $free free. Tools fail in odd ways when it fills up (logins, builds). See what takes the room: al space"
 }
 
+# Guided lockdown: in mode log the proxy records every host that is not on the
+# list. Once enough has come together, say so, so that log leads to enforce
+# instead of staying. Counts what 'airlock net <client> learn' would ask about:
+# hosts let through unlisted, minus those on the list by now.
+AL_NET_HINT_HOSTS=10 AL_NET_HINT_DAYS=3
+_al_net_learn_note() {   # [now in epoch seconds] -> one line when it is time to learn, nothing otherwise
+  [[ ${AIRLOCK_NET:-off} == log ]] || return 0
+  local a=$AIRLOCK_ROOT/.airlock nl=$AIRLOCK_ROOT/.airlock/net.log now=${1:-}
+  [[ -f $nl && ! -L $nl ]] || return 0
+  local -a files=($nl) out listed=() w
+  [[ -f $nl.1 && ! -L $nl.1 ]] && files=($nl.1 $nl)
+  # first line: the oldest time stamp, then one rule per line, as learn writes them
+  out=(${(f)"$(cat -- $files | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '
+    NR == 1 { print $1 }
+    $2 == "log" || $2 == "ask-allow" { t = $3; sub(/:(80|443)$/, "", t)
+      if (t ~ /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]+)?$/ && !(t in seen)) { seen[t] = 1; print t } }')"})
+  (( ${#out} >= 2 )) || return 0
+  local first=${out[1]} rule
+  local -a rules=(${out[2,-1]}) left=()
+  local f
+  for f in $a/network $a/zsh/net-defaults; do
+    [[ -r $f ]] && listed+=(${(f)"$(awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny") && NF == 2 { print tolower($2) }' $f)"})
+  done
+  for rule in $rules; do
+    for w in $listed; do
+      [[ $w =~ '^[*a-z0-9._:-]+$' ]] || continue
+      w=${w%:(80|443)}
+      [[ $rule == ${~w} ]] && continue 2
+    done
+    left+=($rule)
+  done
+  (( ${#left} )) || return 0
+  local days=0 then
+  if [[ -z $now ]]; then zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null && now=$EPOCHSECONDS; fi
+  if [[ $now == <-> ]] && zmodload -F zsh/datetime b:strftime 2>/dev/null \
+     && strftime -r -s then '%Y-%m-%dT%H:%M:%SZ' $first 2>/dev/null; then
+    (( days = (now - then) / 86400 ))
+  fi
+  (( ${#left} >= AL_NET_HINT_HOSTS || days >= AL_NET_HINT_DAYS )) || return 0
+  local since=; (( days >= 1 )) && since=" in $days days"
+  print -r -- "log mode: ${#left} unlisted hosts recorded$since. Lock down, outside the sandbox: airlock net $AIRLOCK learn, then airlock net $AIRLOCK mode enforce"
+}
+
 _al_space() {   # what takes the room in this workspace: caches, home, repos, single large files
   local h=$AIRLOCK_ROOT/.airlock/home
   # folders and plain files, links are not followed (a shared tool lives in your real home)
@@ -288,6 +331,7 @@ airlock() {
       fi
       [[ -r $nf ]] && awk '{ sub(/#.*/, "") } ($1 == "allow" || $1 == "deny" || $1 == "port" || $1 == "socket") && NF == 2 { printf "%-8s %s\n", $1, $2 }' $nf
       [[ -r $nd ]] && awk '{ sub(/#.*/, "") } $1 == "allow" && NF == 2 { printf "%-8s %-32s (for every client)\n", $1, $2 }' $nd
+      local learn=$(_al_net_learn_note); [[ -n $learn ]] && { print; print -r -- $learn }
       if [[ -r $nl ]]; then
         local -a blocked=(${(f)"$({ [[ -r $nl.1 ]] && cat $nl.1; cat $nl } | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -F'\t' '$2 == "deny" || $2 == "ask-deny" || $2 == "local" { n[$3]++; last[$3] = $1 } END { for (t in n) printf "%s  %-40s %d times\n", last[t], t, n[t] }' | sort | tail -n 15)"})
         if (( ${#blocked} )); then

@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           for v in CERT_P12 CERT_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
-            [ -n "${!v}" ] || { echo "::error::share/codesign-team names $TEAM, but the secret for $v is not set (see README, For maintainers)"; exit 1; }
+            [ -n "${!v}" ] || { echo "::error::share/codesign-team names $TEAM, but the secret for $v is not set (see docs/releasing.md)"; exit 1; }
           done
           kc=$RUNNER_TEMP/sign.keychain-db; pw=$(openssl rand -hex 16)
           trap 'security delete-keychain "$kc" 2>/dev/null; rm -f "$RUNNER_TEMP"/cert.p12 "$RUNNER_TEMP"/key.p8' EXIT

@@ -76,6 +76,8 @@
     ask)     _airlock_row network "${c_ok}listed hosts, others ask you${rst} ${c_dim}(al net)${rst}" ;;
     *)       _airlock_row network "${c_warn}all hosts, recorded${rst} ${c_dim}(al net)${rst}" ;;
   esac
+  local learn=; (( $+functions[_al_net_learn_note] )) && learn=$(_al_net_learn_note)
+  [[ -n $learn ]] && print -r -- "  ${c_warn}${learn}${rst}"
 
   # ---- claude ----
   local cj=$HOME/.claude.json acct=

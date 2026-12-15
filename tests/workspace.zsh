@@ -22,6 +22,39 @@ out=$(_al_volume_note 90 4Gi)
 [[ -z $(_al_volume_note '' '') && -z $(_al_volume_note x y) ]] && ok "no note when df gave nothing usable" || bad "no note when df gave nothing usable"
 _al_volume_note >/dev/null && ok "reading the real volume does not fail" || bad "reading the real volume does not fail"
 
+# ---- guided lockdown in mode log ----
+nl=$AIRLOCK_ROOT/.airlock/net.log
+mkdir -p $AIRLOCK_ROOT/.airlock/zsh
+now=$(date -u +%s)
+hosts() {   # count [day stamp]: count unlisted hosts let through in mode log
+  local i; for i in {1..$1}; do printf '%s\tlog\th%s.example.com:443\tnot on the list, mode log\n' ${2:-2026-12-14T10:00:00Z} $i; done
+}
+stamp() { date -u -r $(( now - $1 * 86400 )) +%Y-%m-%dT%H:%M:%SZ }
+hosts 9 $(stamp 0) >$nl
+AIRLOCK_NET=log
+[[ -z $(_al_net_learn_note $now) ]] && ok "lockdown: no note with 9 hosts on the first day" || bad "lockdown: no note with 9 hosts on the first day: $(_al_net_learn_note $now)"
+hosts 10 $(stamp 0) >$nl
+out=$(_al_net_learn_note $now)
+[[ $out == *"10 unlisted hosts"*"airlock net acme learn"*"mode enforce"* ]] && ok "lockdown: a note from 10 hosts on, with learn and enforce" || bad "lockdown: a note from 10 hosts on: $out"
+AIRLOCK_NET=enforce
+[[ -z $(_al_net_learn_note $now) ]] && ok "lockdown: no note outside mode log" || bad "lockdown: no note outside mode log"
+AIRLOCK_NET=log
+hosts 2 $(stamp 4) >$nl.1; hosts 1 $(stamp 0) >$nl
+out=$(_al_net_learn_note $now)
+[[ $out == *"2 unlisted hosts recorded in 4 days"* ]] && ok "lockdown: a note after 3 days, counting both halves of the log once per host" || bad "lockdown: a note after 3 days: $out"
+rm -f $nl.1
+{ hosts 14 $(stamp 0); printf '%s\tlog\tgit.example.com:22\tx\n%s\tdeny\tevil.example.com:443\tx\n%s\tlog\tBAD\x01HOST:443\tx\n' $(stamp 0) $(stamp 0) $(stamp 0) } >$nl
+printf 'mode log\nallow h1.example.com\nallow h2.example.com:443\ndeny h3.example.com\nallow git.example.com:22\n' >$AIRLOCK_ROOT/.airlock/network
+printf 'allow h4.example.com\n' >$AIRLOCK_ROOT/.airlock/zsh/net-defaults
+out=$(_al_net_learn_note $now)
+[[ $out == *" 10 unlisted hosts"* ]] && ok "lockdown: hosts on the list by now, in the defaults, refused or malformed are not counted" || bad "lockdown: hosts on the list by now are not counted: $out"
+printf 'mode log\nallow *.example.com\nallow git.example.com:22\n' >$AIRLOCK_ROOT/.airlock/network
+[[ -z $(_al_net_learn_note $now) ]] && ok "lockdown: no note once a wildcard covers them all" || bad "lockdown: no note once a wildcard covers them all: $(_al_net_learn_note $now)"
+rm -f $nl $AIRLOCK_ROOT/.airlock/network $AIRLOCK_ROOT/.airlock/zsh/net-defaults
+[[ -z $(_al_net_learn_note $now) ]] && ok "lockdown: no note without a log" || bad "lockdown: no note without a log"
+_al_net_learn_note >/dev/null && ok "lockdown: works without a time given" || bad "lockdown: works without a time given"
+unset AIRLOCK_NET
+
 # ---- al space ----
 head -c 3000000 /dev/zero >$AIRLOCK_ROOT/.airlock/home/Library/Caches/go-build/blob
 head -c 1200000 /dev/zero >$AIRLOCK_ROOT/.airlock/home/.npm/blob
