@@ -1726,9 +1726,10 @@ compact_one() {   # name: the image keeps its size when files are deleted inside
   # Right after a close the image can still be busy for a moment: try a few times.
   local i err= done= pw
   pw=$(secret_read $n)
-  for i in 1 2 3 4 5; do
-    err=$(print -rn -- "$pw" | hdiutil compact "$b" -stdinpass -batteryallowed -quiet 2>&1) && { done=1; break }
-    sleep 2
+  # No -quiet: hdiutil then says nothing at all when it fails, and the reason is lost.
+  for i in 1 2 3 4 5 6 7 8; do
+    err=$(print -rn -- "$pw" | hdiutil compact "$b" -stdinpass -batteryallowed 2>&1) && { done=1; break }
+    sleep 3
   done
   unset pw
   [[ -n $done ]] || die "compact failed for $n${err:+: ${err//$'\n'/ }}"
