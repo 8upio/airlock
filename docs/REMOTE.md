@@ -29,7 +29,7 @@ Researched alternatives (GitHub Codespaces, Coder, Daytona, E2B, Claude Code on 
 | Service credentials | a 1Password service account per client vault (read only); its token sealed with the TPM (`systemd-creds`) |
 | Critical credentials | released per use after an approval from a phone (push + passkey) |
 | Identity | git, `gh` and the Claude login belong to the person; service credentials are central in the broker |
-| Setup | a manifest per client, kept in git (see [Stages](#stages), stage 1) |
+| Setup | a manifest per client, kept in git: [MANIFEST.md](MANIFEST.md) |
 | Clients | server API first; a Flutter app for approvals and overview; the Claude conversation through Claude's Remote Control |
 | Language | the server is Go, next to `proxy/`; the Mac CLI stays zsh |
 
@@ -100,7 +100,7 @@ First version: push through ntfy or Slack, a link to an approval page served ove
 
 Each stage is useful on its own and comes with tests, like the steps in SECURITY-PLAN.md.
 
-1. **Manifest** (Mac first). One file per client in its own repository: repositories, toolchain (refers to `mise.toml`, the versions the CI uses), Claude Code instructions, settings, MCP servers and skills, network allowlist, credential names with their level, setup commands. `airlock new acme --from <repo>` builds a workspace from it; changes are shown and confirmed like control files today (`control_trust`). Toolchains themselves are not airlock's job.
+1. **Manifest** (Mac first, spec in [MANIFEST.md](MANIFEST.md)). One file per client in its own repository: repositories, toolchain (refers to `mise.toml`, the versions the CI uses), Claude Code instructions, settings, MCP servers and skills, network allowlist, credential names with their level, setup commands. `airlock new acme --from <repo>` builds a workspace from it; changes are shown and confirmed like control files today (`control_trust`). Toolchains themselves are not airlock's job.
 2. **Broker** (Mac first). Placeholders and insertion in `airlock-proxy`, fail closed, SigV4, levels `allow` and `deny`. Closes the gap that an agent can read the tokens from `secrets.env` today.
 3. **Linux spike.** The sandbox backend on a Linux runner; the `expect` checks of `tests/integration.zsh` that apply to Linux pass there. LUKS with Clevis (TPM + Tang) on a VM. Claude Remote Control through the proxy.
 4. **Server for one person.** `airlock-server`, one client, SSH attach with tmux, vault opened on demand and closed when idle, audit log.
